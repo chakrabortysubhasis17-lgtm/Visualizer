@@ -1,5 +1,8 @@
 import os
 import json
+import hashlib
+from typing import Optional
+from language_voices import get_language_profile, normalize_lang_code
 
 PRIMARY_REGISTRY_FILE = "novel_entities_registry.json"
 FALLBACK_REGISTRY_FILE = "mtl_regex_bible.json"
@@ -11,59 +14,165 @@ FALLBACK_BASE_CHARACTERS = {
         "voice": "en-US-ChristopherNeural",
         "pitch": "-2Hz",
         "rate": "+0%",
-        "aliases": ["narrator", "exposition", "description"]
+        "aliases": ["narrator", "exposition", "description"],
     },
-    "mc": {"display_name": "Protagonist", "gender": "Male", "line_type": "Dialogue", "voice": "en-US-GuyNeural", "pitch": "+0Hz", "rate": "+6%", "aliases": ["host", "mc", "boss"]},
-    "system": {"display_name": "System", "gender": "Female", "line_type": "System", "voice": "en-US-AriaNeural", "pitch": "-2Hz", "rate": "+0%", "aliases": ["system", "prompt", "ding"]},
-    "mob": {"display_name": "Crowd", "gender": "Male", "line_type": "Dialogue", "voice": "en-US-TonyNeural", "pitch": "+2Hz", "rate": "+8%", "aliases": ["crowd", "people", "mob"]}
+    "mc": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-US-GuyNeural",
+        "pitch": "+0Hz",
+        "rate": "+6%",
+        "aliases": ["host", "mc", "boss"],
+    },
+    "system": {
+        "display_name": "System",
+        "gender": "Female",
+        "line_type": "System",
+        "voice": "en-US-AriaNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": ["system", "prompt", "ding"],
+    },
+    "mob": {
+        "display_name": "Crowd",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-US-AndrewNeural",
+        "pitch": "+2Hz",
+        "rate": "+8%",
+        "aliases": ["crowd", "people", "mob"],
+    },
 }
 
-def get_active_master_registry_path() -> str:
-    """Resolves whether novel_entities_registry.json or mtl_regex_bible.json exists."""
+
+def get_active_master_registry_path(target_language: str = "en") -> str:
+    """Resolves the master registry path per language (e.g., novel_entities_registry_hi.json for Hindi)."""
+    lang_code = normalize_lang_code(target_language)
+    if lang_code != "en":
+        stem, ext = os.path.splitext(PRIMARY_REGISTRY_FILE)
+        return f"{stem}_{lang_code}{ext or '.json'}"
     if os.path.exists(PRIMARY_REGISTRY_FILE):
         return PRIMARY_REGISTRY_FILE
     if os.path.exists(FALLBACK_REGISTRY_FILE):
         return FALLBACK_REGISTRY_FILE
     return PRIMARY_REGISTRY_FILE
 
-def init_session_registry(novel_slug: str, stage_file: str) -> dict:
+
+def _map_voice_to_language(
+    char_key: str,
+    gender: str,
+    current_voice: str,
+    voice_cfg: dict,
+    lang_code: str,
+) -> str:
+    """Maps a character's voice to the active language profile while keeping English registry voices intact."""
+    key_low = char_key.strip().lower()
+    if key_low == "narrator" or gender == "Neutral":
+        return voice_cfg["narrator_voice"]
+    if key_low == "system":
+        return voice_cfg["system_voice"]
+    if lang_code == "en" and current_voice and not current_voice.lower().startswith(("hi-", "bn-", "en-in-", "gu-", "kn-", "mr-", "ta-", "te-")):
+        return current_voice
+
+    pool = voice_cfg["female_voices"] if str(gender).strip().title() == "Female" else voice_cfg["male_voices"]
+    if current_voice in pool:
+        return current_voice
+    h = int(hashlib.md5((key_low or "actor").encode("utf-8")).hexdigest()[:6], 16)
+    return pool[h % len(pool)]
+
+
+def _apply_language_voices_to_staged(
+    staged_data: dict,
+    target_language: str = "en",
+    narrator_voice: Optional[str] = None,
+    system_voice: Optional[str] = None,
+) -> dict:
+    lang_code = normalize_lang_code(target_language)
+    voice_cfg = get_language_profile(lang_code, narrator_voice, system_voice)
+    staged_data["language"] = lang_code
+
+    chars = staged_data.setdefault("characters", {})
+    for c_key, c_val in chars.items():
+        if not isinstance(c_val, dict):
+            continue
+        gender = c_val.get("gender", "Male")
+        c_val["voice"] = _map_voice_to_language(
+            c_key,
+            gender,
+            str(c_val.get("voice") or ""),
+            voice_cfg,
+            lang_code,
+        )
+    return staged_data
+
+
+def init_session_registry(
+    novel_slug: str,
+    stage_file: str,
+    target_language: str = "en",
+    narrator_voice: Optional[str] = None,
+    system_voice: Optional[str] = None,
+) -> dict:
     """
     Step 1: Reads master registry, extracts the novel's entity block,
-    and isolates it in session_entities_staged.json inside the build dir.
+    applies target_language voice profiles, and isolates it in stage_file.
     """
-    master_path = get_active_master_registry_path()
-    staged_data = {"characters": {}, "vocatives": {}}
+    lang_code = normalize_lang_code(target_language)
+    master_path = get_active_master_registry_path(lang_code)
+    staged_data = {"characters": {}, "vocatives": {}, "language": lang_code}
 
     if os.path.exists(stage_file):
         try:
             with open(stage_file, "r", encoding="utf-8") as f:
                 staged_data = json.load(f)
-            print(f"[Registry] [✓] Resumed existing session staging: '{stage_file}'", flush=True)
+            staged_data = _apply_language_voices_to_staged(
+                staged_data, lang_code, narrator_voice, system_voice
+            )
+            with open(stage_file, "w", encoding="utf-8") as f:
+                json.dump(staged_data, f, indent=2, ensure_ascii=False)
+            print(f"[Registry] [✓] Resumed existing session staging ({lang_code}): '{stage_file}'", flush=True)
             return staged_data
         except Exception:
             pass
 
-    if os.path.exists(master_path):
+    seed_master_path = master_path if os.path.exists(master_path) else get_active_master_registry_path("en")
+    if os.path.exists(seed_master_path):
         try:
-            with open(master_path, "r", encoding="utf-8") as f:
+            with open(seed_master_path, "r", encoding="utf-8") as f:
                 full_reg = json.load(f)
             if novel_slug in full_reg:
-                staged_data = full_reg[novel_slug]
-                print(f"[Registry] [✓] Extracted '{novel_slug}' block ({len(staged_data.get('characters', {}))} characters) from '{master_path}'.", flush=True)
+                staged_data = json.loads(json.dumps(full_reg[novel_slug]))
+                print(
+                    f"[Registry] [✓] Extracted '{novel_slug}' block ({len(staged_data.get('characters', {}))} characters) from '{seed_master_path}'.",
+                    flush=True,
+                )
         except Exception as e:
             print(f"[Registry Warning] Error reading master registry: {e}", flush=True)
 
     if not staged_data.get("characters"):
-        print(f"[Registry] Seeding initial fallback characters for '{novel_slug}'.", flush=True)
-        staged_data["characters"] = {k: v for k, v in FALLBACK_BASE_CHARACTERS.items()}
+        print(f"[Registry] Seeding initial fallback characters for '{novel_slug}' ({lang_code}).", flush=True)
+        staged_data["characters"] = {k: dict(v) for k, v in FALLBACK_BASE_CHARACTERS.items()}
 
-    os.makedirs(os.path.dirname(stage_file), exist_ok=True)
+    staged_data = _apply_language_voices_to_staged(
+        staged_data, lang_code, narrator_voice, system_voice
+    )
+
+    os.makedirs(os.path.dirname(os.path.abspath(stage_file)), exist_ok=True)
     with open(stage_file, "w", encoding="utf-8") as f:
         json.dump(staged_data, f, indent=2, ensure_ascii=False)
 
     return staged_data
 
-def sync_new_characters_to_staging(stage_file: str, segments: list, mc_aliases: list = None):
+
+def sync_new_characters_to_staging(
+    stage_file: str,
+    segments: list,
+    mc_aliases: list = None,
+    target_language: str = "en",
+    narrator_voice: Optional[str] = None,
+    system_voice: Optional[str] = None,
+):
     """
     Step 2: Analyzes parsed lines for newly identified characters and writes
     them immediately to the session staging file for subsequent chapter continuity.
@@ -76,6 +185,10 @@ def sync_new_characters_to_staging(stage_file: str, segments: list, mc_aliases: 
             staged_data = json.load(f)
     except Exception:
         return
+
+    lang_code = normalize_lang_code(staged_data.get("language") or target_language)
+    voice_cfg = get_language_profile(lang_code, narrator_voice, system_voice)
+    default_actor_voice = voice_cfg["male_voices"][0]
 
     chars = staged_data.setdefault("characters", {})
     alias_lookup = {}
@@ -94,7 +207,8 @@ def sync_new_characters_to_staging(stage_file: str, segments: list, mc_aliases: 
             continue
 
         gender = seg.get("gender", "Male")
-        voice = seg.get("voice", "en-US-GuyNeural")
+        fallback_v = voice_cfg["female_voices"][0] if str(gender).title() == "Female" else default_actor_voice
+        voice = seg.get("voice") or fallback_v
         pitch = seg.get("pitch", "+0Hz")
         rate = seg.get("rate", "+5%")
         line_type = seg.get("line_type", "Dialogue")
@@ -106,22 +220,28 @@ def sync_new_characters_to_staging(stage_file: str, segments: list, mc_aliases: 
             "voice": voice,
             "pitch": pitch,
             "rate": rate,
-            "aliases": [spk_lower]
+            "aliases": [spk_lower],
         }
         alias_lookup[spk_lower] = spk_lower
         updated = True
-        print(f"[Registry Learn] [★] Staged New Character: '{spk}' | Gender: {gender} | Voice: {voice}", flush=True)
+        print(f"[Registry Learn] [★] Staged New Character ({lang_code}): '{spk}' | Gender: {gender} | Voice: {voice}", flush=True)
 
     if updated:
         with open(stage_file, "w", encoding="utf-8") as f:
             json.dump(staged_data, f, indent=2, ensure_ascii=False)
 
-def finalize_and_merge_master_registry(novel_slug: str, stage_file: str):
+
+def finalize_and_merge_master_registry(
+    novel_slug: str,
+    stage_file: str,
+    target_language: str = "en",
+):
     """
-    Step 3: Merges all newly discovered characters from session_entities_staged.json
-    back into the master registry file on disk after video generation is complete.
+    Step 3: Merges newly discovered characters from session staging back into
+    the language-specific master registry (e.g. novel_entities_registry_hi.json).
     """
-    master_path = get_active_master_registry_path()
+    lang_code = normalize_lang_code(target_language)
+    master_path = get_active_master_registry_path(lang_code)
     if not os.path.exists(stage_file):
         return
 

@@ -8,6 +8,9 @@ import shutil
 import asyncio
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+from language_voices import get_language_profile, normalize_lang_code
+from text_director_utils import translate_text_google
+from fallback_director_utils import refine_text_grammar_and_punctuation
 
 import httpx
 
@@ -370,31 +373,65 @@ def get_channel_intro_segments(
     start_chapter: int = 1,
     intro_hook: Any = None,
     narrator_voice: str = "en-US-ChristopherNeural",
+    system_voice: str = "en-US-AriaNeural",
+    target_lang: str = "en",
     is_start: Optional[bool] = None,
 ) -> list:
-    """
-    Returns the channel intro segments passed directly from the runner.
-    Hardcodes narrator voice to 'en-US-ChristopherNeural' across all intro segments.
-    """
     segments: List[Dict[str, Any]] = []
-
-    # 1. Direct pass-through if intro_hook is a list of segment dicts
     if isinstance(intro_hook, list) and len(intro_hook) > 0 and isinstance(intro_hook[0], dict):
-        segments = intro_hook
-
-    # 2. Support serialized JSON array string
+        segments = [dict(s) for s in intro_hook]
     elif isinstance(intro_hook, str) and intro_hook.strip().startswith("[") and intro_hook.strip().endswith("]"):
         try:
             parsed = json.loads(intro_hook.strip())
             if isinstance(parsed, list) and len(parsed) > 0 and isinstance(parsed[0], dict):
-                segments = parsed
+                segments = [dict(s) for s in parsed]
         except Exception:
             segments = []
 
-    # Hard-lock narrator voice across all intro segments
+    lang_code = normalize_lang_code(target_lang)
+    voice_cfg = get_language_profile(lang_code, narrator_voice, system_voice)
+    male_pool = voice_cfg.get("male_voices") or [voice_cfg["narrator_voice"]]
+    female_pool = voice_cfg.get("female_voices") or [voice_cfg["system_voice"]]
+
     for seg in segments:
-        if seg.get("line_type") == "Narration" or seg.get("speaker", "").lower() == "narrator":
-            seg["voice"] = "en-US-ChristopherNeural"
+        seg["language"] = lang_code
+        seg["narrator_voice"] = voice_cfg["narrator_voice"]
+        seg["system_voice"] = voice_cfg["system_voice"]
+        ltype = seg.get("line_type", "Narration")
+        sp_low = str(seg.get("speaker", "")).strip().lower()
+
+        if ltype == "Narration" or sp_low == "narrator":
+            seg["voice"] = voice_cfg["narrator_voice"]
+        elif ltype == "System" or sp_low == "system":
+            seg["voice"] = voice_cfg["system_voice"]
+        elif lang_code != "en":
+            pool = female_pool if str(seg.get("gender", "")).title() == "Female" else male_pool
+            seed_idx = sum(ord(ch) for ch in (sp_low or "actor"))
+            seg["voice"] = pool[seed_idx % len(pool)]
+
+        if lang_code != "en":
+            raw_d = (seg.get("display_text") or seg.get("text") or "").strip()
+            if raw_d:
+                tr_line = translate_text_google(raw_d, target_lang=lang_code, source_lang="en")
+                tr_line = refine_text_grammar_and_punctuation(
+                    tr_line, line_type=ltype, target_language=lang_code
+                )
+                if lang_code == "hi":
+                    if tr_line and not re.search(r'[.!?…।][\]"\']?$', tr_line):
+                        tr_line += "।"
+                    tts_intro = re.sub(r"[\[\]*]", "", tr_line)
+                    tts_intro = re.sub(r"[\u2014\u2013]|-{2,}|\.{2,}|…", ", ", tts_intro)
+                    tts_intro = re.sub(r"\s+-\s+", ", ", tts_intro)
+                    tts_intro = re.sub(r",\s*,+", ",", tts_intro)
+                    seg["display_text"] = tr_line
+                    seg["tts_text"] = re.sub(r"\s{2,}", " ", tts_intro).strip()
+                    seg["text"] = tr_line
+                    if seg.get("pause_duration", 0.0) > 0.20:
+                        seg["pause_duration"] = 0.20
+                else:
+                    seg["display_text"] = tr_line
+                    seg["tts_text"] = re.sub(r"[\[\]]", "", tr_line)
+                    seg["text"] = tr_line
 
     return segments
 
@@ -426,6 +463,65 @@ def verify_cover_integrity(image_path: str) -> bool:
     return os.path.getsize(image_path) > 10000
 
 
+def _create_fallback_cover_image(image_path: str, label: str = "Audiobook") -> bool:
+    """Only runs if no cover image exists; first reuses any sibling cover/raw image in the same directory before synthesizing a matching 1920x1080 frame."""
+    if verify_cover_integrity(image_path):
+        return True
+
+    target_dir = os.path.dirname(os.path.abspath(image_path))
+    os.makedirs(target_dir, exist_ok=True)
+
+    # 1. Reuse any already-generated cover_block_* or raw_block_* image in the same folder
+    try:
+        for fname in sorted(os.listdir(target_dir)):
+            if fname.lower().endswith((".jpg", ".jpeg", ".png")) and (
+                fname.startswith(("cover_", "raw_block_"))
+            ):
+                cand = os.path.join(target_dir, fname)
+                if os.path.abspath(cand) != os.path.abspath(image_path) and verify_cover_integrity(cand):
+                    shutil.copy2(cand, image_path)
+                    return True
+    except OSError:
+        pass
+
+    # 2. Last-resort fallback matching the 1920x1080 aspect & styling of generated covers
+    if PILLOW_AVAILABLE:
+        try:
+            from PIL import ImageDraw
+            img = Image.new("RGB", (1920, 1080), color=(14, 18, 28))
+            draw = ImageDraw.Draw(img)
+            draw.rectangle([40, 40, 1880, 1040], outline=(60, 80, 120), width=3)
+            img.save(image_path, "JPEG", quality=92)
+            if verify_cover_integrity(image_path):
+                return True
+        except Exception:
+            pass
+
+    if CV2_NUMPY_AVAILABLE if "CV2_NUMPY_AVAILABLE" in globals() else (CV2_AVAILABLE):
+        try:
+            import numpy as _np
+            canvas = _np.full((1080, 1920, 3), (28, 18, 14), dtype="uint8")
+            cv2.imwrite(image_path, canvas)
+            if verify_cover_integrity(image_path):
+                return True
+        except Exception:
+            pass
+
+    try:
+        import subprocess as _sp
+        _sp.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=0x0e121c:s=1920x1080:d=1",
+                "-frames:v", "1", "-q:v", "2", image_path,
+            ],
+            check=True,
+        )
+        return verify_cover_integrity(image_path)
+    except Exception:
+        return False
+
+
 # =====================================================================
 # MAIN PIPELINE ORCHESTRATOR
 # =====================================================================
@@ -439,12 +535,24 @@ async def run_audiobook_pipeline(config: dict) -> dict:
     sfx_dir = prepare_sfx_assets(build_dir)
     log_info(f"SFX asset directory ready: '{sfx_dir}'")
 
+    target_lang = normalize_lang_code(config.get("target_language") or config.get("language") or "en")
+    voice_cfg = get_language_profile(
+        target_lang,
+        narrator_voice=config.get("narrator_voice"),
+        system_voice=config.get("system_voice"),
+    )
+    narrator_voice = voice_cfg["narrator_voice"]   # "en-US-ChristopherNeural" for English, "hi-IN-MadhurNeural" for Hindi
+    system_voice = voice_cfg["system_voice"]       # "en-US-AriaNeural" for English, "hi-IN-SwaraNeural" for Hindi
+    lang_suffix = "" if target_lang == "en" else f"_{target_lang}"
+
     novel_slug = config.get("novel_slug", "novel")
     start_ch = config["start_chapter"]
     end_ch = config["end_chapter"]
     branding = config.get("branding_assets", {})
     generate_video = bool(config.get("generate_video", True))
-    use_gemini_director = bool(config.get("use_gemini_director", True))
+    light_mode = bool(config.get("generate_light_video", False))
+    # Never use Gemini for non-English languages
+    use_gemini_director = bool(config.get("use_gemini_director", True)) and (target_lang == "en")
 
     log_banner(
         f"AUDIOBOOK PRODUCTION PIPELINE: {novel_slug.upper()}",
@@ -459,8 +567,14 @@ async def run_audiobook_pipeline(config: dict) -> dict:
             log_success(f"Branding Asset Synced: '{fname}' -> '{build_dir}'")
 
     # 2. Session Registry Isolation
-    stage_file = os.path.join(build_dir, "session_entities_staged.json")
-    init_session_registry(novel_slug, stage_file)
+    stage_file = os.path.join(build_dir, f"session_entities_staged{lang_suffix}.json")
+    init_session_registry(
+        novel_slug,
+        stage_file,
+        target_language=target_lang,
+        narrator_voice=narrator_voice,
+        system_voice=system_voice,
+    )
     log_success(f"Session character registry initialized: '{stage_file}'")
 
     # 3. Initialize Gemini Client
@@ -490,6 +604,46 @@ async def run_audiobook_pipeline(config: dict) -> dict:
     async def _execute_visuals_async():
         if not generate_video:
             log_info(f"[{novel_slug}] [Step 2: Visual Engine] Skipped (generate_video=False).")
+            return
+
+        if light_mode:
+            if verify_cover_integrity(primary_thumb):
+                log_success(f"Reusing existing single image for light video: '{primary_thumb}'")
+                return
+
+            log_info(f"[{novel_slug}] [Step 2: Visual Engine] Light video mode: generating single image '{os.path.basename(primary_thumb)}'...")
+            first_blk = dict(blocks[0]) if blocks else {"index": 0, "range": (start_ch, end_ch)}
+            first_blk["cover_file"] = primary_thumb
+            try:
+                res = ensure_block_cover_jit(
+                    first_blk,
+                    build_dir,
+                    branding,
+                    config.get("cf_account_id"),
+                    config.get("cf_api_token"),
+                )
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception as vis_err:
+                log_warning(f"Light cover generation notice: {vis_err}")
+
+            if not verify_cover_integrity(primary_thumb):
+                b_idx = first_blk.get("index", 1)
+                r_start, r_end = first_blk.get("range", (start_ch, end_ch))
+                for raw_cand in (
+                    os.path.join(build_dir, f"cover_block_{r_start}_{r_end}.jpg"),
+                    os.path.join(build_dir, f"raw_block_{b_idx}.jpg"),
+                    os.path.join(build_dir, f"raw_block_{b_idx:02d}.jpg"),
+                    os.path.join(build_dir, f"raw_block_{r_start}_{r_end}.jpg"),
+                ):
+                    if verify_cover_integrity(raw_cand):
+                        shutil.copy2(raw_cand, primary_thumb)
+                        break
+
+            if not verify_cover_integrity(primary_thumb):
+                _create_fallback_cover_image(primary_thumb, label=novel_slug)
+            if verify_cover_integrity(primary_thumb):
+                log_success(f"Single image ready for light video: '{primary_thumb}'")
             return
 
         log_info(f"[{novel_slug}] [Step 2: Visual Engine] Generating {len(blocks)} background covers and outro slate...")
@@ -553,7 +707,7 @@ async def run_audiobook_pipeline(config: dict) -> dict:
     global_max_tts = config.get("global_max_tts", 6)
     tts_workers_per_chapter = max(1, global_max_tts // parallel_chapters)
     narration_threshold = config.get("max_narration_merge", 650)
-    narrator_voice = config.get("narrator_voice", "en-US-ChristopherNeural")
+    # (Deleted duplicate narrator_voice = config.get(...) that was resetting it to Christopher)
 
     chapter_queue: asyncio.Queue = asyncio.Queue(maxsize=parallel_chapters * 2)
     synthesized_results: List[Tuple[int, str, float, str, list]] = []
@@ -579,6 +733,74 @@ async def run_audiobook_pipeline(config: dict) -> dict:
         for i in range(parallel_chapters)
     ]
 
+    def _fix_hindi_speaker_gender_grammar(hi_text: str, gender: str) -> str:
+        """Aligns first-person Hindi verb endings with the speaker's actual gender."""
+        if not hi_text:
+            return hi_text
+        g = str(gender or "Male").strip().title()
+        s = hi_text
+        if g == "Male":
+            s = re.sub(r"चाहती\s+थी", "चाहता था", s)
+            s = re.sub(r"सकती\s+थी", "सकता था", s)
+            s = re.sub(r"चिल्लाई([।.!?])", r"चिल्लाया\1", s)
+            s = re.sub(r"पहुंची([।.!?,\s])", r"पहुंचा\1", s)
+            s = re.sub(r"गई\s+थी([।.!?,\s])", r"गया था\1", s)
+            s = re.sub(r"रही\s+थी([।.!?,\s])", r"रहा था\1", s)
+            s = re.sub(r"कर\s+सकता\s+हूँ", "कर सकता हूँ", s)
+        elif g == "Female":
+            s = re.sub(r"कर\s+सकता\s+हूँ", "कर सकती हूँ", s)
+            s = re.sub(r"चाहता\s+था", "चाहती थी", s)
+            s = re.sub(r"सकता\s+था", "सकती थी", s)
+            s = re.sub(r"आया\s+हूँ", "आई हूँ", s)
+            s = re.sub(r"गया\s+था([।.!?,\s])", r"गई थी\1", s)
+            s = re.sub(r"रहा\s+था([।.!?,\s])", r"रही थी\1", s)
+        s = re.sub(
+            r"(सीलिया|सिलिया|क्लीया|मिया|तानिया|किटी|लिलीथ)([^।.!?]{0,45})देख\s+रहा\s+था",
+            r"\1\2देख रही थी",
+            s,
+        )
+        return s
+
+    def _merge_hindi_breath_groups(hi_rows: List[Dict[str, Any]], max_chars: int = 1100) -> List[Dict[str, Any]]:
+        """
+        Merges consecutive Hindi Narration segments (including short attribution tags like 'मैंने कहा।')
+        into longer, uninterrupted storyteller breath groups when no SFX or scene break separates them.
+        """
+        merged: List[Dict[str, Any]] = []
+        for r in hi_rows:
+            cur = dict(r)
+            cur_disp = (cur.get("display_text") or cur.get("text") or "").strip()
+            cur_tts = (cur.get("tts_text") or cur_disp).strip()
+            is_pause = not cur_disp or not re.search(r"[^\W_]", cur_disp, re.UNICODE)
+
+            if (
+                merged
+                and not is_pause
+                and cur.get("line_type") == "Narration"
+                and not cur.get("sfx")
+            ):
+                prev = merged[-1]
+                prev_disp = (prev.get("display_text") or prev.get("text") or "").strip()
+                prev_tts = (prev.get("tts_text") or prev_disp).strip()
+                prev_is_pause = not prev_disp or not re.search(r"[^\W_]", prev_disp, re.UNICODE)
+
+                if (
+                    not prev_is_pause
+                    and prev.get("line_type") == "Narration"
+                    and prev.get("voice") == cur.get("voice")
+                    and (len(prev_disp) + 1 + len(cur_disp)) <= max_chars
+                ):
+                    prev["display_text"] = f"{prev_disp} {cur_disp}".strip()
+                    prev["tts_text"] = f"{prev_tts} {cur_tts}".strip()
+                    prev["text"] = prev["display_text"]
+                    continue
+
+            merged.append(cur)
+
+        for idx, item in enumerate(merged, 1):
+            item["line_id"] = f"{idx:04d}"
+        return merged
+
     # Step 1 Producer
     def _parse_single_chapter_sync(session, ch_num, curr_url):
         config_is_start = config.get("is_start")
@@ -587,7 +809,8 @@ async def run_audiobook_pipeline(config: dict) -> dict:
         else:
             is_start_val = (ch_num == start_ch)
 
-        ch_json = os.path.join(build_dir, f"ch_{ch_num:03d}_staged.json")
+        # 1. Reuse existing target-language staged manifest if valid
+        ch_json = os.path.join(build_dir, f"ch_{ch_num:03d}{lang_suffix}_staged.json")
         if os.path.exists(ch_json):
             try:
                 with open(ch_json, "r", encoding="utf-8") as f:
@@ -597,10 +820,6 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                 if len(rows) < 8 or any("Exposition details continue" in r.get("text", "") for r in rows):
                     raise ValueError(f"Corrupt or placeholder manifest in Ch {ch_num}")
 
-                # Old staged manifests predate SFX. Preserve their existing narration by
-                # default and fill only the additive metadata field. Explicitly enable
-                # refresh_legacy_cache_for_sfx in config to re-scrape/re-parse these rows.
-                # That opt-in may regenerate narration, so it is never done silently.
                 parsed_rows = [
                     r for r in rows
                     if not str(r.get("line_id", "")).startswith("intro_")
@@ -611,17 +830,6 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                         raise ValueError(f"Legacy staged manifest missing SFX field in Ch {ch_num}")
                     for r in rows:
                         r.setdefault("sfx", "")
-                    if refresh_legacy_sfx and not curr_url:
-                        log_warning(
-                            f"Ch {ch_num:03d}: legacy staged manifest cannot be refreshed for SFX "
-                            "because no scrape URL is available; preserving narration with blank SFX tags."
-                        )
-                    elif not refresh_legacy_sfx:
-                        log_info(
-                            f"Ch {ch_num:03d}: preserving legacy staged narration unchanged; "
-                            "missing SFX tags default to blank. Set refresh_legacy_cache_for_sfx=true "
-                            "to explicitly regenerate legacy staging."
-                        )
 
                 title = cached.get("title", f"Ch {ch_num:03d}")
                 cached_next = cached.get("next_url")
@@ -634,49 +842,195 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                         session, curr_url, ch_num, config.get("default_topic", "Arc")
                     )[2]
 
-                sync_new_characters_to_staging(stage_file, rows)
+                sync_new_characters_to_staging(
+                    stage_file,
+                    rows,
+                    target_language=target_lang,
+                    narrator_voice=narrator_voice,
+                    system_voice=system_voice,
+                )
                 log_success(f"Ch {ch_num:03d}: Manifest verified and characters synced ({len(rows)} segments).")
                 return title, rows, curr_url
             except Exception:
-                if not curr_url:
-                    log_warning(f"Missing scrape URL at Chapter {ch_num:03d}")
-                    return None, None, None
-                title, text, next_url = scrape_chapter_content(
-                    session, curr_url, ch_num, config.get("default_topic", "Arc"), is_start=is_start_val
-                )
-                if not text:
-                    return None, None, None
-                rows = parse_chapter_via_gemini_director(
-                    gemini_client,
-                    title,
-                    text,
-                    stage_file,
-                    narration_threshold,
-                    refresh_legacy_cache_for_sfx=bool(config.get("refresh_legacy_cache_for_sfx", False)),
-                    use_gemini_director=use_gemini_director,
-                )
-                effective_next = curr_url if (is_pdf_source(curr_url) and next_url) else next_url
-                return title, rows, effective_next
-        else:
+                pass
+
+        # 2. Always stage/load canonical English director rows first so situation, emotion,
+        #    pitch_tier, rate, sfx, and bgm_mood are 100% identical across English and Hindi.
+        en_stage_json = os.path.join(build_dir, f"ch_{ch_num:03d}_staged.json")
+        en_rows = None
+        en_title = None
+        en_next_url = None
+
+        if os.path.exists(en_stage_json):
+            try:
+                with open(en_stage_json, "r", encoding="utf-8") as f:
+                    cached_en = clean_and_parse_json(f.read())
+                cand_rows = cached_en.get("rows", [])
+                if len(cand_rows) >= 8 and not any("Exposition details continue" in r.get("text", "") for r in cand_rows):
+                    en_rows = [dict(r) for r in cand_rows if not str(r.get("line_id", "")).startswith("intro_")]
+                    en_title = cached_en.get("title", f"Ch {ch_num:03d}")
+                    en_next_url = cached_en.get("next_url")
+            except Exception:
+                en_rows = None
+
+        if en_rows is None:
             if not curr_url:
                 log_warning(f"End of novel or missing next URL at Chapter {ch_num:03d}")
                 return None, None, None
-            title, text, next_url = scrape_chapter_content(
+            en_title, text, next_url = scrape_chapter_content(
                 session, curr_url, ch_num, config.get("default_topic", "Arc"), is_start=is_start_val
             )
             if not text:
                 return None, None, None
-            rows = parse_chapter_via_gemini_director(
+
+            en_rows = parse_chapter_via_gemini_director(
                 gemini_client,
-                title,
+                en_title,
                 text,
                 stage_file,
                 narration_threshold,
                 refresh_legacy_cache_for_sfx=bool(config.get("refresh_legacy_cache_for_sfx", False)),
                 use_gemini_director=use_gemini_director,
+                target_language="en",
+                narrator_voice="en-US-ChristopherNeural",
+                system_voice="en-US-AriaNeural",
             )
-            effective_next = curr_url if (is_pdf_source(curr_url) and next_url) else next_url
-            return title, rows, effective_next
+            en_next_url = curr_url if (is_pdf_source(curr_url) and next_url) else next_url
+
+            if target_lang != "en":
+                with open(en_stage_json, "w", encoding="utf-8") as ef:
+                    json.dump({"title": en_title, "rows": en_rows, "next_url": en_next_url}, ef, indent=2, ensure_ascii=False)
+
+        title = en_title
+        rows = [dict(r) for r in en_rows]
+        effective_next = en_next_url or curr_url
+
+        # 3. Translate text & map language voice IDs while keeping emotion/situation tags untouched
+        if target_lang != "en":
+            title = translate_text_google(title, target_lang=target_lang, source_lang="en")
+            male_pool = voice_cfg.get("male_voices") or [narrator_voice]
+            female_pool = voice_cfg.get("female_voices") or [system_voice]
+
+            unique_texts: List[str] = []
+            seen_texts = set()
+            for r in rows:
+                raw_d = (r.get("display_text") or r.get("text") or "").strip()
+                if raw_d and raw_d not in seen_texts:
+                    seen_texts.add(raw_d)
+                    unique_texts.append(raw_d)
+
+            def _prep_litrpg_en_for_hi(s_in: str) -> str:
+                s_out = re.sub(r"\b([A-Za-z])(?:\.\.\.[A-Za-z]){2,}\b", lambda m: m.group(0).replace("...", ""), s_in)
+                if target_lang == "hi":
+                    glossary = [
+                        (r"\bSword\s+Magician\b", "स्वॉर्ड मैजिशियन"),
+                        (r"\bNovice\s+Sword\b", "नौसिखिया तलवार"),
+                        (r"\bStabbing\s+Heart\b", "स्टैबिंग हार्ट"),
+                        (r"\bLonely\s+Snow\b", "लोनली स्नो"),
+                        (r"\bOne-Handed\s+Sword\b", "एक-हाथ की तलवार"),
+                        (r"\bTwo-Handed\s+Sword\b", "दो-हाथ की तलवार"),
+                        (r"\brespawn(?:ed|ing)?\b", "रीस्पॉन"),
+                        (r"\bevil\s+Werewolf\b", "दुष्ट वेयरवोल्फ"),
+                        (r"\bevil\s+beings\b", "दुष्ट प्राणी"),
+                        (r"\bforces\s+of\s+evil\b", "बुरी ताकतों"),
+                        (r"\bfruit\s+stall\b", "फलों की दुकान"),
+                    ]
+                    for g_pat, g_rep in glossary:
+                        s_out = re.sub(g_pat, g_rep, s_out, flags=re.I)
+                return s_out
+
+            translated_map: Dict[str, str] = {}
+            if unique_texts:
+                cleaned_en_inputs = [_prep_litrpg_en_for_hi(ut) for ut in unique_texts]
+                batch_sz = 12
+                for b_start in range(0, len(unique_texts), batch_sz):
+                    b_orig = unique_texts[b_start:b_start + batch_sz]
+                    b_clean = cleaned_en_inputs[b_start:b_start + batch_sz]
+                    joined_en = "\n\n<<<SEG_BREAK>>>\n\n".join(b_clean)
+                    joined_tr = translate_text_google(joined_en, target_lang=target_lang, source_lang="en")
+                    split_tr = [part.strip() for part in re.split(r"\s*<<<SEG_BREAK>>>\s*", joined_tr)]
+                    if len(split_tr) == len(b_orig):
+                        for o_txt, c_txt, t_txt in zip(b_orig, b_clean, split_tr):
+                            ascii_chars = len(re.findall(r"[A-Za-z]", t_txt))
+                            if len(t_txt) > 25 and (ascii_chars / max(1, len(t_txt))) > 0.45:
+                                t_txt = translate_text_google(c_txt, target_lang=target_lang, source_lang="en")
+                            translated_map[o_txt] = t_txt
+                    else:
+                        for o_txt, c_txt in zip(b_orig, b_clean):
+                            translated_map[o_txt] = translate_text_google(c_txt, target_lang=target_lang, source_lang="en")
+
+            for r in rows:
+                ltype = r.get("line_type", "Narration")
+                sp_low = str(r.get("speaker", "")).strip().lower()
+                gender = str(r.get("gender", "Male")).strip().title()
+
+                if ltype == "System" or sp_low == "system":
+                    r["voice"] = system_voice
+                elif ltype == "Narration" or sp_low == "narrator":
+                    r["voice"] = narrator_voice
+                elif sp_low in ("mc", "protagonist") and gender == "Male":
+                    alt_males = [v for v in male_pool if v != narrator_voice]
+                    r["voice"] = alt_males[0] if alt_males else narrator_voice
+                else:
+                    pool = female_pool if gender == "Female" else male_pool
+                    seed_idx = sum(ord(ch) for ch in (sp_low or "actor"))
+                    r["voice"] = pool[seed_idx % len(pool)]
+
+                orig_d = (r.get("display_text") or r.get("text") or "").strip()
+                if orig_d and orig_d in translated_map:
+                    tr_line = refine_text_grammar_and_punctuation(
+                        translated_map[orig_d],
+                        line_type=ltype,
+                        target_language=target_lang,
+                    )
+                    if target_lang == "hi":
+                        eff_gender = "Male" if (ltype == "Narration" or sp_low == "narrator") else gender
+                        tr_line = _fix_hindi_speaker_gender_grammar(tr_line, eff_gender)
+                        tr_line = re.sub(r"\*([^*]{1,30})\*", r"\1", tr_line)
+                        tr_line = re.sub(r",\s*([।.!?…])", r"\1", tr_line)
+                        if ltype == "Narration" and tr_line.endswith(("...", "…")) and r.get("pitch_tier") in (
+                            "narrator_anchor", "neutral_statement", "conversational_mid"
+                        ):
+                            tr_line = tr_line.rstrip(".…").strip() + "।"
+                        elif tr_line and not re.search(r'[.!?…।][\]\)"\']?$', tr_line):
+                            tr_line += "।"
+
+                        r["display_text"] = tr_line
+                        tts_hi = re.sub(r"[\[\]*]", "", tr_line)
+                        tts_hi = re.sub(r"[\u2014\u2013]|-{2,}", " ... ", tts_hi)
+                        tts_hi = re.sub(r"\s+-\s+", " ... ", tts_hi)
+                        tts_hi = re.sub(r"\.{2,}|…", " ... ", tts_hi)
+                        tts_hi = re.sub(r"\.\.\.\s*[।.]+", "...", tts_hi)
+                        tts_hi = re.sub(r",\s*([।.!?…])", r"\1", tts_hi)
+                        tts_hi = re.sub(r",\s*,+", ",", tts_hi)
+                        r["tts_text"] = re.sub(r"\s{2,}", " ", tts_hi).strip()
+                        r["text"] = tr_line
+                    else:
+                        tr_line = re.sub(r",\s*([.!?…])", r"\1", tr_line)
+                        if tr_line and not re.search(r'[.!?…][\]"\']?$', tr_line):
+                            tr_line += "."
+                        r["display_text"] = tr_line
+                        r["tts_text"] = re.sub(r",\s*([.!?…])", r"\1", re.sub(r"[\[\]]", "", tr_line)).strip()
+                        r["text"] = tr_line
+
+                if target_lang == "hi":
+                    if r.get("pause_duration", 0.0) > 0.22:
+                        r["pause_duration"] = 0.22
+                    if r.get("sfx") in ("short_breath_male", "short_breath_female", "rustle"):
+                        r["sfx"] = ""
+
+            if target_lang == "hi":
+                rows = _merge_hindi_breath_groups(rows, max_chars=550)
+
+            sync_new_characters_to_staging(
+                stage_file,
+                rows,
+                target_language=target_lang,
+                narrator_voice=narrator_voice,
+                system_voice=system_voice,
+            )
+
+        return title, rows, effective_next
 
     async def step1_producer_scrape_and_parse():
         log_info(f"[{novel_slug}] [Streaming Pipe] Step 1 (Scraper/Director) & Step 3 (TTS) active concurrently...")
@@ -705,6 +1059,7 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                         r["display_text"] = sanitize_audiobook_text(r["display_text"])
                     if "tts_text" in r and r["tts_text"]:
                         r["tts_text"] = sanitize_audiobook_text(r["tts_text"])
+                        r["tts_text"] = re.sub(r"\b(HP|MP|H P|M P)\s+perception\s+(second|minute)\b", r"\1 per \2", r["tts_text"], flags=re.I)
 
                     r["sfx"] = normalize_sfx_key(r.get("sfx", ""))
                     cleaned_rows.append(r)
@@ -714,10 +1069,12 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                 if ch_num == start_ch:
                     intro_hook = config.get("intro_hook", "")
                     intro_segments = get_channel_intro_segments(
-                        start_chapter=start_ch,
-                        intro_hook=intro_hook,
-                        narrator_voice=narrator_voice,
-                        is_start=config.get("is_start")# None for web sources; True/False for PDF
+                            start_chapter=start_ch,
+                            intro_hook=intro_hook,
+                            narrator_voice=narrator_voice,
+                            system_voice=system_voice,
+                            target_lang=target_lang,
+                            is_start=config.get("is_start"),
                     )
                     non_intro_rows = [r for r in rows if not str(r.get("line_id", "")).startswith("intro_")]
                     rows = intro_segments + non_intro_rows
@@ -725,10 +1082,13 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                 # Normalize all rows again after intro insertion so every staged row,
                 # including generated intro and pause segments, has a valid SFX field.
                 for r in rows:
+                    r["language"] = target_lang
+                    r["narrator_voice"] = narrator_voice
+                    r["system_voice"] = system_voice
                     r["sfx"] = normalize_sfx_key(r.get("sfx", ""))
 
                 manifest_data = {"title": title, "rows": rows, "next_url": curr_url}
-                ch_json = os.path.join(build_dir, f"ch_{ch_num:03d}_staged.json")
+                ch_json = os.path.join(build_dir, f"ch_{ch_num:03d}{lang_suffix}_staged.json")
                 if AIOFILES_AVAILABLE:
                     async with aiofiles.open(ch_json, "w", encoding="utf-8") as f:
                         await f.write(json.dumps(manifest_data, indent=2, ensure_ascii=False))
@@ -739,8 +1099,8 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                 await chapter_queue.put((ch_num, rows, title))
 
         log_info(f"[{novel_slug}] Persisting staged character discoveries to master registry...")
-        finalize_and_merge_master_registry(novel_slug, stage_file)
-        log_success("Master novel_entities_registry.json updated successfully.")
+        finalize_and_merge_master_registry(novel_slug, stage_file, target_language=target_lang)
+        log_success(f"Master novel_entities_registry{lang_suffix}.json updated successfully.")
 
         for _ in range(parallel_chapters):
             await chapter_queue.put(None)
@@ -780,7 +1140,12 @@ async def run_audiobook_pipeline(config: dict) -> dict:
     }
 
     # Save Timestamps
-    timestamps_file = config.get("timestamps_file", os.path.join(build_dir, "timestamps.txt"))
+    base_timestamps = config.get("timestamps_file", os.path.join(build_dir, "timestamps.txt"))
+    if target_lang == "en":
+        timestamps_file = base_timestamps
+    else:
+        t_stem, t_ext = os.path.splitext(base_timestamps)
+        timestamps_file = f"{t_stem}_{target_lang}{t_ext or '.txt'}"
     timestamps_content = "\n".join(timestamps)
     if AIOFILES_AVAILABLE:
         async with aiofiles.open(timestamps_file, "w", encoding="utf-8") as f:
@@ -791,14 +1156,26 @@ async def run_audiobook_pipeline(config: dict) -> dict:
     log_success(f"Timestamps file written: '{timestamps_file}'")
 
     # English Master Subtitles
-    subtitles_file = config.get("subtitles_file", os.path.join(build_dir, "subtitles.srt"))
+    base_subtitles = config.get("subtitles_file", os.path.join(build_dir, "subtitles.srt"))
+    if target_lang == "en":
+        subtitles_file = base_subtitles
+    else:
+        s_stem, s_ext = os.path.splitext(base_subtitles)
+        subtitles_file = f"{s_stem}_{target_lang}{s_ext or '.srt'}"
     build_srt_subtitles(all_subtitles, subtitles_file)
     log_success(f"English Master Subtitles written: '{subtitles_file}'")
 
     # -------------------------------------------------------
     # PHASE 4: Audio Normalization (-14 LUFS) & VST3 Mastering
     # -------------------------------------------------------
-    final_audio = config.get("final_audio", os.path.join(build_dir, "final_audio.mp3"))
+    base_final_audio = config.get("final_audio", os.path.join(build_dir, "final_audio.mp3"))
+    if target_lang == "en":
+        final_audio = base_final_audio
+    else:
+        stem, ext = os.path.splitext(base_final_audio)
+        final_audio = config.get("final_audio_lang") or f"{stem}_{target_lang}{ext or '.mp3'}"
+
+    
     if (
         not config.get("force_remaster", False)
         and os.path.isfile(final_audio)
@@ -821,22 +1198,64 @@ async def run_audiobook_pipeline(config: dict) -> dict:
             log_info(f"[{novel_slug}] Waiting for all {len(blocks)} background images to finish generating...")
             await visuals_background_task
 
-        missing_covers = [
-            cfg["cover_file"] for cfg in blocks
-            if not verify_cover_integrity(cfg.get("cover_file", ""))
-        ]
-        if missing_covers:
-            raise RuntimeError(
-                f"Cannot build 5-minute HUD loop: {len(missing_covers)}/{len(blocks)} background images are missing: {missing_covers}"
-            )
+        if light_mode:
+            if not verify_cover_integrity(primary_thumb):
+                if blocks and verify_cover_integrity(blocks[0].get("cover_file", "")):
+                    shutil.copy2(blocks[0]["cover_file"], primary_thumb)
+                else:
+                    _create_fallback_cover_image(primary_thumb, label=novel_slug)
+            if blocks:
+                blocks[0]["cover_file"] = primary_thumb
+        else:
+            for cfg in blocks:
+                cov_path = cfg.get("cover_file") or os.path.join(build_dir, f"cover_block_{cfg.get('index', 0)}.jpg")
+                cfg["cover_file"] = cov_path
+                if not verify_cover_integrity(cov_path):
+                    b_idx = cfg.get("index", 1)
+                    r_start, r_end = cfg.get("range", (start_ch, end_ch))
+                    raw_candidates = [
+                        os.path.join(build_dir, f"raw_block_{b_idx}.jpg"),
+                        os.path.join(build_dir, f"raw_block_{b_idx:02d}.jpg"),
+                        os.path.join(build_dir, f"raw_block_{r_start}_{r_end}.jpg"),
+                        primary_thumb,
+                    ]
+                    promoted = False
+                    for raw_p in raw_candidates:
+                        if raw_p and os.path.abspath(raw_p) != os.path.abspath(cov_path) and verify_cover_integrity(raw_p):
+                            shutil.copy2(raw_p, cov_path)
+                            promoted = True
+                            break
+                    if not promoted:
+                        log_warning(f"Cover missing for '{os.path.basename(cov_path)}'; creating fallback cover...")
+                        _create_fallback_cover_image(cov_path, label=novel_slug)
+
+            if not verify_cover_integrity(primary_thumb) and blocks and verify_cover_integrity(blocks[0].get("cover_file", "")):
+                shutil.copy2(blocks[0]["cover_file"], primary_thumb)
+
+            missing_covers = [
+                cfg["cover_file"] for cfg in blocks
+                if not verify_cover_integrity(cfg.get("cover_file", ""))
+            ]
+            if missing_covers:
+                raise RuntimeError(
+                    f"Cannot build 5-minute HUD loop: {len(missing_covers)}/{len(blocks)} background images are missing: {missing_covers}"
+                )
 
     # ---------------------------------------------------------
     # PHASE 5: Multiplexing Final Video
     # ---------------------------------------------------------
     final_video = None
     if generate_video:
-        log_info(f"[{novel_slug}] [Phase 5/5] Multiplexing Video Frames with Pre-rendered Images & Subtitles...")
-        final_video = config.get("final_video", os.path.join(build_dir, "final_video.mp4"))
+        base_final_video = config.get("final_video", os.path.join(build_dir, "final_video.mp4"))
+        if target_lang == "en":
+            final_video = base_final_video
+        else:
+            v_stem, v_ext = os.path.splitext(base_final_video)
+            final_video = f"{v_stem}_{target_lang}{v_ext or '.mp4'}"
+
+        log_info(
+            f"[{novel_slug}] [Phase 5/5] Multiplexing {'Lightweight Single-Image' if light_mode else 'Full HUD'} Video & Subtitles..."
+        )
         assemble_multi_image_video(
             blocks=blocks,
             block_durations=block_durations,
@@ -845,6 +1264,7 @@ async def run_audiobook_pipeline(config: dict) -> dict:
             output_video_path=final_video,
             subtitles_srt_path=subtitles_file,
             animate_hud_images=bool(config.get("animate_hud_images", True)),
+            light_mode=light_mode,
         )
         log_success(f"Final Video rendered: '{final_video}'")
     else:
@@ -885,7 +1305,7 @@ async def run_audiobook_pipeline(config: dict) -> dict:
     # ---------------------------------------------------------
     # STEP 3: Closed-Loop Registry Final Safety Flush
     # ---------------------------------------------------------
-    finalize_and_merge_master_registry(novel_slug, stage_file)
+    finalize_and_merge_master_registry(novel_slug, stage_file, target_language=target_lang)
     log_success("Master novel_entities_registry.json merged and verified.")
 
     # ---------------------------------------------------------

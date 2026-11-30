@@ -1,0 +1,394 @@
+{
+  "the-incubus-system": {
+    "characters": {
+      "narrator": {
+        "display_name": "Narrator",
+        "gender": "Neutral",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "narrator",
+          "exposition",
+          "description"
+        ]
+      },
+      "mc": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "+6%",
+        "aliases": [
+          "host",
+          "mc",
+          "boss"
+        ]
+      },
+      "system": {
+        "display_name": "System",
+        "gender": "Female",
+        "line_type": "System",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "system",
+          "prompt",
+          "ding"
+        ]
+      },
+      "mob": {
+        "display_name": "Crowd",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+2Hz",
+        "rate": "+8%",
+        "aliases": [
+          "crowd",
+          "people",
+          "mob"
+        ]
+      },
+      "protagonist": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "protagonist"
+        ]
+      },
+      "elf": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "elf"
+        ]
+      },
+      "mia": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "mia"
+        ]
+      },
+      "woman": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "woman"
+        ]
+      },
+      "unknown man": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "unknown man"
+        ]
+      },
+      "man": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "man"
+        ]
+      },
+      "lilieth": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+0Hz",
+        "rate": "-2%",
+        "aliases": [
+          "lilieth"
+        ]
+      },
+      "devour system": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "devour system"
+        ]
+      },
+      "blue": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "blue"
+        ]
+      },
+      "receptionist": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "receptionist"
+        ]
+      },
+      "hope": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "hope"
+        ]
+      },
+      "i'm": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "i'm"
+        ]
+      },
+      "camila": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "camila"
+        ]
+      },
+      "waiter": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+3Hz",
+        "rate": "-4%",
+        "aliases": [
+          "waiter"
+        ]
+      }
+    },
+    "vocatives": {}
+  },
+  "reincarnation-of-the-strongest-sword-god": {
+    "characters": {
+      "narrator": {
+        "display_name": "Narrator",
+        "gender": "Neutral",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "narrator",
+          "exposition",
+          "description"
+        ]
+      },
+      "mc": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "+6%",
+        "aliases": [
+          "host",
+          "mc",
+          "boss"
+        ]
+      },
+      "system": {
+        "display_name": "System",
+        "gender": "Female",
+        "line_type": "System",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "system",
+          "prompt",
+          "ding"
+        ]
+      },
+      "mob": {
+        "display_name": "Crowd",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+2Hz",
+        "rate": "+8%",
+        "aliases": [
+          "crowd",
+          "people",
+          "mob"
+        ]
+      },
+      "protagonist": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "protagonist"
+        ]
+      },
+      "feng": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "feng"
+        ]
+      },
+      "celia": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "celia"
+        ]
+      },
+      "blackie": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "blackie"
+        ]
+      },
+      "man": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "man"
+        ]
+      },
+      "female": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "female"
+        ]
+      },
+      "novice sword": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "novice sword"
+        ]
+      },
+      "national fate system": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "national fate system"
+        ]
+      },
+      "lonely": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "lonely"
+        ]
+      },
+      "warrior": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "warrior"
+        ]
+      },
+      "cross": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "cross"
+        ]
+      },
+      "stabbing": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "stabbing"
+        ]
+      },
+      "gnome": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "gnome"
+        ]
+      },
+      "shi feng": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+1Hz",
+        "rate": "+0%",
+        "aliases": [
+          "shi feng"
+        ]
+      }
+    },
+    "vocatives": {}
+  }
+}

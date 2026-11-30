@@ -21,6 +21,7 @@ import warnings
 import weakref
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+from language_voices import get_language_profile, normalize_lang_code
 
 # Suppress PyTorch TorchScript warnings from VoiceFixer internals
 warnings.filterwarnings("ignore", category=FutureWarning, module="torch.jit")
@@ -122,7 +123,7 @@ except ImportError:
 # CONSTANTS & DIRECTORIES
 # =====================================================================
 
-RE_ALPHANUM = re.compile(r'[a-zA-Z0-9]')
+RE_ALPHANUM = re.compile(r'[^\W_]', re.UNICODE)
 RE_PAUSE_TAGS = re.compile(r'\[(?:pause|Pause)\s*[\w\s.]*\]|\((?:pause|Pause)\s*[\w\s.]*\)', re.I)
 RE_ELLIPSIS_SPLIT = re.compile(r'(\.\.\.+|\u2026|\u2014)')
 
@@ -168,7 +169,19 @@ def resolve_dynamic_voice_pitch(
     line_id: str = "",
 ) -> str:
     voice_key = str(voice_name).strip()
-    profile = VOICE_PITCH_PROFILES.get(voice_key, VOICE_PITCH_PROFILES["default"])
+    lang_code = (
+        "hi"
+        if voice_key.lower().startswith(("hi-", "bn-", "en-in-", "gu-", "kn-", "mr-", "ta-", "te-"))
+        else "en"
+    )
+    if lang_code == "hi":
+        lang_cfg = get_language_profile("hi")
+        profile = (
+            lang_cfg.get("pitch_profiles", {}).get(voice_key)
+            or VOICE_PITCH_PROFILES.get(voice_key, VOICE_PITCH_PROFILES["default"])
+        )
+    else:
+        profile = VOICE_PITCH_PROFILES.get(voice_key, VOICE_PITCH_PROFILES["default"])
 
     # 1. Base Pitch from Tier (falls back cleanly if line has no pitch_tier)
     tier_clean = str(pitch_tier).strip().lower() if pitch_tier else ""
@@ -182,22 +195,32 @@ def resolve_dynamic_voice_pitch(
 
     # 2. BGM Mood Pitch Delta
     mood = normalize_bgm_mood(bgm_mood)
-    mood_profiles = BGM_MOOD_PITCH_DELTAS_BY_VOICE.get(voice_key, BGM_MOOD_PITCH_DELTAS_BY_VOICE["default"])
+    if lang_code == "hi":
+        mood_profiles = (
+            lang_cfg.get("mood_pitch_deltas", {}).get(voice_key)
+            or BGM_MOOD_PITCH_DELTAS_BY_VOICE.get(voice_key, BGM_MOOD_PITCH_DELTAS_BY_VOICE["default"])
+        )
+    else:
+        mood_profiles = BGM_MOOD_PITCH_DELTAS_BY_VOICE.get(voice_key, BGM_MOOD_PITCH_DELTAS_BY_VOICE["default"])
     mood_hz = mood_profiles.get(mood, 0.0)
 
     # 3. Speech Rate Velocity Offset
     velocity_hz = calculate_rate_velocity_pitch_offset(current_rate)
 
-    # 4. Speaker Identity Offset
+    # 4. Speaker Identity Offset (lift youthful Indian male leads slightly so Prabhat doesn't sound overly bass-heavy)
     is_narrator = "christopher" in voice_key.lower() or speaker.strip().lower() == "narrator"
     speaker_hz = 0.0 if is_narrator else calculate_speaker_pitch_offset(speaker)
+    if lang_code == "hi" and "prabhat" in voice_key.lower():
+        speaker_hz += 1.4
 
     # Composite Combined Pitch
-    pitch_drift = get_sub_perceptual_jitter(line_id, "pitch", -0.6, 0.6) if line_id else 0.0
+    pitch_drift = get_sub_perceptual_jitter(line_id, "pitch", -0.5, 0.5) if line_id else 0.0
     total_hz = base_hz + mood_hz + velocity_hz + speaker_hz + pitch_drift
 
-    # Expanded Acoustic Headroom allows full 3-octave SolfÃ¨ge scale (-6.5Hz to +4.5Hz)
-    clamped_hz = max(-7.0, min(5.0, total_hz))
+    if lang_code == "hi":
+        clamped_hz = max(-1.5, min(2.5, total_hz))
+    else:
+        clamped_hz = max(-6.0, min(4.0, total_hz))
 
     # Edge TTS strictly requires integer Hertz (+0Hz, -2Hz, +1Hz)
     int_hz = int(round(clamped_hz))
@@ -230,10 +253,19 @@ def calculate_dynamic_rate(base_rate_str: str, bgm_mood_str: str, voice_name: st
         return base_rate_str
 
     voice_key = voice_name.strip()
-    profile = BGM_MOOD_RATE_DELTAS_BY_VOICE.get(
-        voice_key,
-        BGM_MOOD_RATE_DELTAS_BY_VOICE["default"]
+    lang_code = (
+        "hi"
+        if voice_key.lower().startswith(("hi-", "bn-", "en-in-", "gu-", "kn-", "mr-", "ta-", "te-"))
+        else "en"
     )
+    if lang_code == "hi":
+        lang_cfg = get_language_profile("hi")
+        profile = (
+            lang_cfg.get("mood_rate_deltas", {}).get(voice_key)
+            or BGM_MOOD_RATE_DELTAS_BY_VOICE.get(voice_key, BGM_MOOD_RATE_DELTAS_BY_VOICE["default"])
+        )
+    else:
+        profile = BGM_MOOD_RATE_DELTAS_BY_VOICE.get(voice_key, BGM_MOOD_RATE_DELTAS_BY_VOICE["default"])
     delta = profile.get(mood, 0)
     if delta == 0:
         return base_rate_str
@@ -351,10 +383,10 @@ def mix_chapter_bgm_bed(
     valid_intervals = []
     for mood, start, end in intervals:
         dur = end - start
-        if dur >= 8.0:
+        if dur >= 5.0:
             bgm_file = find_bgm_file(bgm_dir, mood)
             if bgm_file:
-                valid_intervals.append((bgm_file, start, end, dur, 0.075))
+                valid_intervals.append((bgm_file, start, end, dur, 0.145))
 
     # Optional continuous scene ambience bed ("acoustic glue") if rows specify an 'ambience' key
     sfx_dir = os.path.join(os.path.dirname(bgm_dir), "sfx")
@@ -381,74 +413,102 @@ def mix_chapter_bgm_bed(
     if not valid_intervals:
         return False
 
-    # Build FFmpeg filter graph with separate vocal & sidechain inputs (avoids asplit buffer deadlock on long chapters)
-    inputs = ["-i", chapter_audio_path, "-i", chapter_audio_path]
-    filter_complex_parts = [
-        "[0:a]aresample=24000,aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=stereo[base_voc]",
-        "[1:a]aresample=24000,aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=stereo[voc_sc]",
-    ]
-    bed_inputs = []
-
-    for idx, (bed_file, start, end, dur, base_vol) in enumerate(valid_intervals, start=2):
-        inputs.extend(["-stream_loop", "-1", "-i", bed_file])
-        fade_in = min(3.0, dur * 0.25)
-        fade_out = min(3.0, dur * 0.25)
-        out_start = max(0.0, dur - fade_out)
-
-        filt = (
-            f"[{idx}:a]aresample=24000,aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=stereo,"
-            f"atrim=0:{dur:.3f},"
-            f"highpass=f=95,"
-            f"afade=t=in:ss=0:d={fade_in:.2f}:curve=qsin,"
-            f"afade=t=out:st={out_start:.2f}:d={fade_out:.2f}:curve=tri,"
-            f"equalizer=f=2200:t=q:w=0.9:g=-5.5,"
-            f"highshelf=f=6500:g=-3.5,"
-            f"stereotools=mlev=0.85:slev=1.25,"
-            f"volume={base_vol:.3f},"
-            f"adelay={int(start * 1000)}|{int(start * 1000)}[bed_{idx}]"
-        )
-        filter_complex_parts.append(filt)
-        bed_inputs.append(f"[bed_{idx}]")
-
-    num_beds = len(bed_inputs)
-    if num_beds == 1:
-        filter_complex_parts.append(f"{bed_inputs[0]}anull[bed_bus]")
-    else:
-        filter_complex_parts.append(
-            f"{''.join(bed_inputs)}amix=inputs={num_beds}:duration=longest:dropout_transition=2:normalize=0[bed_bus]"
-        )
-
-    # Sidechain compress BGM/ambience against speech: swells in pauses, ducks smoothly under narration
-    filter_complex_parts.append(
-        "[bed_bus][voc_sc]sidechaincompress=threshold=0.015:ratio=5.0:attack=25:release=480:knee=6:makeup=1[bed_ducked]"
-    )
-    filter_complex_parts.append(
-        "[base_voc][bed_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[outa]"
-    )
-
     temp_mixed = output_path + ".bgm_tmp.mp3"
-    cmd = [
-        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        *inputs,
-        "-filter_complex", ";".join(filter_complex_parts),
-        "-map", "[outa]",
-        "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "24000", "-ac", "2",
-        temp_mixed
-    ]
+    temp_bed_wav = output_path + ".bgm_bed.wav"
+    temp_clip_wavs: List[str] = []
 
     try:
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, check=True)
-        if os.path.isfile(temp_mixed) and os.path.getsize(temp_mixed) > 300:
-            os.replace(temp_mixed, output_path)
-            return True
+        sr = 24000
+        total_voc_dur = max(1.0, _probe_duration_sync(chapter_audio_path))
+        total_samples = int(math.ceil(total_voc_dur * sr)) + sr
+
+        if CV2_NUMPY_AVAILABLE and np is not None:
+            bed_bus = np.zeros((2, total_samples), dtype=np.float32)
+
+            for idx, (bed_file, start, end, dur, base_vol) in enumerate(valid_intervals):
+                clip_wav = f"{output_path}.bgm_clip_{idx}.wav"
+                temp_clip_wavs.append(clip_wav)
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                        "-i", bed_file,
+                        "-af", "highpass=f=95,equalizer=f=2200:t=q:w=0.9:g=-5.5,highshelf=f=6500:g=-3.5,stereotools=mlev=0.85:slev=1.25",
+                        "-ar", str(sr), "-ac", "2", "-c:a", "pcm_s16le",
+                        clip_wav,
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=30,
+                    check=True,
+                )
+
+                import wave
+                with wave.open(clip_wav, "rb") as wf:
+                    raw_frames = wf.readframes(wf.getnframes())
+                pcm = np.frombuffer(raw_frames, dtype=np.int16).astype(np.float32) / 32768.0
+                if pcm.size < 4:
+                    continue
+                stereo_clip = pcm.reshape(-1, 2).T  # shape (2, N)
+
+                target_len = max(1, int(round(dur * sr)))
+                if stereo_clip.shape[1] < target_len:
+                    reps = (target_len // stereo_clip.shape[1]) + 1
+                    stereo_clip = np.tile(stereo_clip, (1, reps))
+                stereo_clip = stereo_clip[:, :target_len].copy()
+
+                # Smooth cosine fade-in & linear fade-out
+                fade_samples = min(int(3.0 * sr), target_len // 4)
+                if fade_samples > 1:
+                    fin = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, fade_samples, dtype=np.float32)))
+                    fout = np.linspace(1.0, 0.0, fade_samples, dtype=np.float32)
+                    stereo_clip[:, :fade_samples] *= fin
+                    stereo_clip[:, -fade_samples:] *= fout
+
+                start_idx = max(0, int(round(start * sr)))
+                end_idx = min(total_samples, start_idx + target_len)
+                write_len = end_idx - start_idx
+                if write_len > 0:
+                    bed_bus[:, start_idx:end_idx] += stereo_clip[:, :write_len] * float(base_vol)
+
+            import wave
+            bed_i16 = np.clip(bed_bus.T * 32767.0, -32768, 32767).astype(np.int16)
+            with wave.open(temp_bed_wav, "wb") as wf_out:
+                wf_out.setnchannels(2)
+                wf_out.setsampwidth(2)
+                wf_out.setframerate(sr)
+                wf_out.writeframes(bed_i16.tobytes())
+
+            # Fast 2-input sidechain ducking pass (completes in ~2-4 seconds with zero loop deadlocks)
+            cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", chapter_audio_path,
+                "-i", temp_bed_wav,
+                "-filter_complex",
+                "[0:a]aresample=24000,aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=stereo,asplit=2[base_voc][voc_sc];"
+                "[1:a]aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=stereo[bed_bus];"
+                "[bed_bus][voc_sc]sidechaincompress=threshold=0.025:ratio=2.4:attack=30:release=420:knee=3.0:makeup=1.0[bed_ducked];"
+                "[base_voc][bed_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[outa]",
+                "-map", "[outa]",
+                "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "24000", "-ac", "2",
+                temp_mixed,
+            ]
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60, check=True)
+            if os.path.isfile(temp_mixed) and os.path.getsize(temp_mixed) > 300:
+                os.replace(temp_mixed, output_path)
+                return True
+    except subprocess.CalledProcessError as cpe:
+        err_detail = (cpe.stderr or "").strip()
+        print(f"[BGM Notice] BGM mixing bypassed (FFmpeg {cpe.returncode}: {err_detail}). Retaining dry narration.", flush=True)
     except Exception as exc:
         print(f"[BGM Notice] BGM mixing bypassed ({exc}). Retaining dry narration.", flush=True)
     finally:
-        if os.path.exists(temp_mixed):
-            try:
-                os.remove(temp_mixed)
-            except OSError:
-                pass
+        for tmp_f in [temp_mixed, temp_bed_wav, *temp_clip_wavs]:
+            if os.path.exists(tmp_f):
+                try:
+                    os.remove(tmp_f)
+                except OSError:
+                    pass
 
     return False
 
@@ -905,7 +965,7 @@ def _prepend_sfx_audio_sync(
             filter_complex = (
                 f"[0:a:0]aresample=24000,aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=stereo,"
                 f"{foley_var_filter},"
-                f"loudnorm=I=-20:TP=-3:LRA=7,stereotools=mpan={sfx_pan},volume=0.40[sfx];"
+                f"loudnorm=I=-18:TP=-2:LRA=7,stereotools=mpan={sfx_pan},volume=0.68[sfx];"
                 f"[1:a:0]aresample=24000,aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=stereo[speech];"
                 f"[sfx][speech]concat=n=2:v=0:a=1[out]"
             )
@@ -1199,12 +1259,21 @@ async def synthesize_line_record(
     bgm_mood = normalize_bgm_mood(row.get("bgm_mood", "no_mood"))
     pitch_tier = row.get("pitch_tier")
 
+    lang_code = normalize_lang_code(row.get("language", "en"))
+    voice_cfg = get_language_profile(
+        lang_code,
+        narrator_voice=row.get("narrator_voice"),
+        system_voice=row.get("system_voice"),
+    )
+    active_narrator_voice = voice_cfg["narrator_voice"]
+    active_system_voice = voice_cfg["system_voice"]
+
     if is_system:
-        voice = "en-US-AriaNeural"
+        voice = row.get("voice") or active_system_voice
         pitch = "-2Hz"
         rate = "+0%"
     elif is_narration:
-        voice = "en-US-ChristopherNeural"
+        voice = row.get("voice") or active_narrator_voice
         base_rate = row.get("rate", "+0%")
         rate = calculate_dynamic_rate(base_rate, bgm_mood, voice, line_id=line_id)
         pitch = resolve_dynamic_voice_pitch(
@@ -1217,9 +1286,11 @@ async def synthesize_line_record(
             line_id=line_id
         )
     else:
-        req_voice = row.get("voice", "en-US-GuyNeural")
+        req_voice = row.get("voice") or (
+            voice_cfg["male_voices"][0] if row.get("gender") == "Male" else voice_cfg["female_voices"][0]
+        )
         if req_voice in ["en-US-TonyNeural", "en-US-JasonNeural"]:
-            req_voice = "en-US-ChristopherNeural"
+            req_voice = active_narrator_voice
         voice = req_voice
         base_rate = row.get("rate", "-4%" if line_type == "Dialogue" else "+0%")
         rate = calculate_dynamic_rate(base_rate, bgm_mood, voice, line_id=line_id)
@@ -1233,12 +1304,21 @@ async def synthesize_line_record(
             line_id=line_id
         )
 
-    # Global 97% pace calibration (-5% rate offset across all voices)
+    # Global pace calibration: English lightly smoothed (-2%); Hindi conversational storytelling (~+5%/+6%)
     _rate_m = re.search(r'([+-]?\d+)', str(rate))
-    _rate_val = (int(_rate_m.group(1)) if _rate_m else 0) - 3
-    rate = f"{max(-30, min(40, _rate_val)):+d}%"
+    _base_r = int(_rate_m.group(1)) if _rate_m else 0
+    if lang_code == "hi":
+        if is_system:
+            _hi_offset = 4
+        elif is_narration:
+            _hi_offset = 6
+        else:
+            _hi_offset = 9
+        rate = f"{max(-8, min(30, _base_r + _hi_offset)):+d}%"
+    else:
+        rate = f"{max(-30, min(40, _base_r - 2)):+d}%"
 
-    if is_actor and ("..." in text or "\u2026" in text or "\u2014" in text):
+    if lang_code != "hi" and is_actor and ("..." in text or "\u2026" in text or "\u2014" in text):
         raw_parts = [
             p.strip()
             for p in RE_ELLIPSIS_SPLIT.split(text)
@@ -1254,13 +1334,17 @@ async def synthesize_line_record(
     for attempt in range(1, max_retries + 1):
         try:
             active_voice = voice
-            if attempt >= 4:
+            if attempt >= 3:
                 if is_system:
-                    active_voice = "en-US-AriaNeural"
+                    active_voice = active_system_voice
                 elif is_narration:
-                    active_voice = "en-US-ChristopherNeural"
+                    active_voice = active_narrator_voice
                 else:
-                    active_voice = "en-US-GuyNeural" if row.get("gender") == "Male" else "en-US-JennyNeural"
+                    active_voice = (
+                        active_narrator_voice
+                        if str(row.get("gender", "")).strip().title() == "Male"
+                        else active_system_voice
+                    )
 
             if len(actor_phrases) == 1:
                 comm = edge_tts.Communicate(actor_phrases[0], active_voice, pitch=pitch, rate=rate)
@@ -1343,21 +1427,76 @@ async def synthesize_line_record(
                 is_dialogue = (_lt_clean == "dialogue")
 
                 # Trim Edge-TTS's bloated ~350ms trailing silence down to 95-135ms on Dialogue for snappy turn-taking
-                if is_dialogue:
-                    tail_gap = round(get_sub_perceptual_jitter(line_id, "turn_gap", 0.095, 0.135), 3) if line_id else 0.115
-                    turn_trim = f",areverse,silenceremove=start_periods=1:start_duration=0.02:start_threshold=-45dB,areverse,apad=pad_dur={tail_gap:.3f}"
-                else:
-                    turn_trim = ""
+                if lang_code == "hi":
+                    turn_trim = (
+                        ",areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-52dB,areverse,"
+                        "afade=t=in:st=0:d=0.010,areverse,afade=t=in:st=0:d=0.015,areverse"
+                    )
 
-                voice_gain_filter = (
-                    ",highpass=f=80,"
-                    "equalizer=f=180:t=q:w=1.2:g=3.2,"
-                    "equalizer=f=3200:t=q:w=1.5:g=2.5,"
-                    "equalizer=f=8000:t=q:w=1.5:g=1.5,"
-                    "acompressor=threshold=-22dB:ratio=5:attack=4:release=45:makeup=4.5dB,"
-                    "alimiter=limit=0.95:attack=3:release=40:level=disabled,"
-                    "loudnorm=I=-11:TP=-1.0:LRA=4"
-                )
+                    # Deterministic per-character vocal timbre so different speakers never sound identical
+                    actor_timbre = ""
+                    if is_actor and speaker_name:
+                        sp_h = int(hashlib.md5(speaker_name.strip().lower().encode("utf-8")).hexdigest()[:4], 16) % 5
+                        if sp_h == 0:
+                            # Deeper chest resonance (elders / heavy baritone)
+                            actor_timbre = "equalizer=f=165:t=q:w=1.1:g=2.4,equalizer=f=3200:t=q:w=1.4:g=-0.8,"
+                        elif sp_h == 1:
+                            # Crisp youthful presence (MC / agile leads)
+                            actor_timbre = "equalizer=f=240:t=q:w=1.2:g=-1.2,equalizer=f=3600:t=q:w=1.3:g=2.4,"
+                        elif sp_h == 2:
+                            # Warm velvet midrange (heroines / gentle characters)
+                            actor_timbre = "equalizer=f=260:t=q:w=1.1:g=2.0,equalizer=f=4800:t=q:w=1.4:g=-1.0,"
+                        elif sp_h == 3:
+                            # Sharp bright edge (rivals / energetic speakers)
+                            actor_timbre = "equalizer=f=210:t=q:w=1.2:g=-1.5,equalizer=f=4000:t=q:w=1.3:g=2.6,"
+                        else:
+                            # Balanced natural studio presence
+                            actor_timbre = "equalizer=f=3300:t=q:w=1.4:g=1.4,"
+
+                    _tier_low = str(pitch_tier or "").strip().lower()
+                    _voice_gain_comp = 3.2 if "prabhat" in voice.lower() else (1.5 if is_actor else 0.0)
+                    if _tier_low in ("intimate_whisper", "subdued_mournful"):
+                        _dyn_gain = f"{_voice_gain_comp - 0.8:+.1f}dB"
+                    elif _tier_low in ("defiant_shout", "hysterical_peak", "alarmed_spike", "urgent_command"):
+                        _dyn_gain = f"{_voice_gain_comp + 1.5:+.1f}dB"
+                    else:
+                        _dyn_gain = f"{_voice_gain_comp:+.1f}dB"
+
+                    if bgm_mood == "no_mood":
+                        voice_gain_filter = (
+                            ",highpass=f=85,"
+                            + (actor_timbre or "equalizer=f=3200:t=q:w=1.3:g=1.1,")
+                            + f"volume={_dyn_gain},"
+                            "alimiter=limit=0.92:attack=8:release=70:level=disabled"
+                        )
+                    else:
+                        voice_gain_filter = (
+                            ",highpass=f=85,"
+                            + (actor_timbre or "equalizer=f=190:t=q:w=1.2:g=1.1,equalizer=f=3200:t=q:w=1.3:g=1.4,")
+                            + "acompressor=threshold=-22dB:ratio=2.0:attack=16:release=110:makeup=1.5dB,"
+                            f"volume={_dyn_gain},"
+                            "alimiter=limit=0.92:attack=8:release=70:level=disabled"
+                        )
+                else:
+                    # Fluid English Dialogue turn-trim (preserves soft consonant endings) & natural dynamic vocal chain
+                    if is_dialogue:
+                        tail_gap = round(get_sub_perceptual_jitter(line_id, "turn_gap", 0.135, 0.180), 3) if line_id else 0.155
+                        turn_trim = (
+                            ",areverse,silenceremove=start_periods=1:start_duration=0.045:start_threshold=-54dB,areverse,"
+                            f"afade=t=in:st=0:d=0.008,areverse,afade=t=in:st=0:d=0.012,areverse,apad=pad_dur={tail_gap:.3f}"
+                        )
+                    else:
+                        turn_trim = ""
+
+                    voice_gain_filter = (
+                        ",highpass=f=80,"
+                        "equalizer=f=180:t=q:w=1.2:g=2.4,"
+                        "equalizer=f=3200:t=q:w=1.5:g=2.0,"
+                        "equalizer=f=8000:t=q:w=1.5:g=1.2,"
+                        "acompressor=threshold=-21dB:ratio=3.2:attack=10:release=85:makeup=2.6dB,"
+                        "alimiter=limit=0.95:attack=5:release=50:level=disabled,"
+                        "loudnorm=I=-13:TP=-1.5:LRA=7"
+                    )
 
                 if is_thought:
                     voc_af = (
@@ -1423,8 +1562,8 @@ async def synthesize_line_record(
             await asyncio.to_thread(
                 subprocess.run,
                 [
-                    "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
-                    "-t", "0.5", "-q:a", "9", "-acodec", "libmp3lame", out_file
+                    "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=stereo",
+                    "-t", "0.5", "-ar", "24000", "-ac", "2", "-b:a", "192k", "-acodec", "libmp3lame", out_file
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL
@@ -1436,8 +1575,10 @@ async def synthesize_line_record(
 
 
 async def synthesize_chapter_task(ch_num: int, rows: list, title: str, build_dir: str, chapter_sem: asyncio.Semaphore):
-    chapter_mp3 = os.path.join(build_dir, f"ch_{ch_num:03d}.mp3")
-    chapter_meta = os.path.join(build_dir, f"ch_{ch_num:03d}_meta.json")
+    lang_code = normalize_lang_code(rows[0].get("language", "en")) if rows else "en"
+    lang_suffix = "" if lang_code == "en" else f"_{lang_code}"
+    chapter_mp3 = os.path.join(build_dir, f"ch_{ch_num:03d}{lang_suffix}.mp3")
+    chapter_meta = os.path.join(build_dir, f"ch_{ch_num:03d}{lang_suffix}_meta.json")
 
     sfx_dir = await asyncio.to_thread(prepare_sfx_assets, build_dir)
     bgm_dir = await asyncio.to_thread(prepare_bgm_assets, build_dir)
@@ -1482,7 +1623,7 @@ async def synthesize_chapter_task(ch_num: int, rows: list, title: str, build_dir
         except Exception:
             pass
 
-    temp_dir = os.path.join(build_dir, f"temp_ch_{ch_num:03d}")
+    temp_dir = os.path.join(build_dir, f"temp_ch_{ch_num:03d}{lang_suffix}")
     os.makedirs(temp_dir, exist_ok=True)
     chunk_files, tasks = [], []
 
@@ -1720,7 +1861,7 @@ def master_audio_with_pedalboard(input_path: str, output_path: str) -> bool:
 
         smoothing_board = Pedalboard(chain)
         side_reverb = Pedalboard([
-            Reverb(room_size=0.32, damping=0.70, wet_level=0.22, dry_level=0.0, width=1.0)
+            Reverb(room_size=0.26, damping=0.75, wet_level=0.08, dry_level=0.0, width=1.0)
         ])
 
         print("[Pedalboard DSP] Streaming audio blocks through mastering chain...", flush=True)
@@ -1812,10 +1953,10 @@ def master_final_audio(
         pedalboard_ok = master_audio_with_pedalboard(working_source, pedalboard_staged)
         if pedalboard_ok:
             source_audio = pedalboard_staged
-            audio_filter = "volume=0.5dB,equalizer=f=3200:t=q:w=1.5:g=1.0,loudnorm=I=-14:TP=-1.5:LRA=7,apad=pad_dur=15"
+            audio_filter = "volume=0.0dB,equalizer=f=3200:t=q:w=1.5:g=0.8,loudnorm=I=-15.5:TP=-1.5:LRA=9,apad=pad_dur=15"
         else:
             source_audio = working_source
-            audio_filter = f"{BROADCAST_VOCAL_FILTER},apad=pad_dur=15"
+            audio_filter = f"{BROADCAST_VOCAL_FILTER},loudnorm=I=-15.5:TP=-1.5:LRA=9,apad=pad_dur=15"
 
         print("[Audio Master Engine] Applying EBU R128 loudness normalization & analog room tone (-54 dB)...", flush=True)
         
@@ -2573,54 +2714,100 @@ def assemble_multi_image_video(
     output_video_path: str,
     subtitles_srt_path: Optional[Union[str, Dict[str, str]]] = None,
     animate_hud_images: bool = True,
+    light_mode: bool = False,
 ):
-    print("\n[Multiplexer] Assembling 5-Minute Rolling HUD Video + Outro Card...", flush=True)
-
     total_audio_dur = _probe_duration_sync(final_audio_path)
     if total_audio_dur <= 1.0:
         total_audio_dur = max(60.0, sum(block_durations.values()))
 
-    outro_slate = os.path.join(build_dir, "outro_slate_card.jpg")
-    has_outro = os.path.exists(outro_slate)
-    outro_dur = 15.0 if has_outro else 0.0
-    main_video_dur = max(10.0, total_audio_dur - outro_dur)
+    if light_mode:
+        print("\n[Multiplexer] Assembling Lightweight Single-Image Video (No HUD / No Outro)...", flush=True)
+        single_img = None
+        for cfg in blocks:
+            cand = cfg.get("cover_file")
+            if cand and os.path.exists(cand):
+                single_img = cand
+                break
+        if not single_img:
+            raise FileNotFoundError("No cover image found for lightweight single-image video.")
 
-    # 1. Build (or reuse) the 5-minute (300s) 10-background animated HUD loop
-    master_loop_5m = build_5min_hud_loop_video(blocks, build_dir, loop_duration_sec=300.0, fps=30,animate_images=animate_hud_images,)
-
-    # 2. Stream-copy the 5-minute loop across the entire main audiobook duration (instantaneous)
-    main_looped_track = os.path.join(build_dir, "v_seg_main_hud_loop.mp4")
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-stream_loop", "-1",
-            "-i", master_loop_5m,
-            "-t", f"{main_video_dur:.3f}",
-            "-c:v", "copy",
-            main_looped_track,
-        ],
-        check=True,
-    )
-
-    video_segments = [main_looped_track]
-
-    # 3. Append 15s Outro Card encoded at matching 30fps yuv420p so concat -c copy is seamless
-    outro_seg = os.path.join(build_dir, "v_seg_outro.mp4")
-    if has_outro:
+        # Encode a 10-second 1fps base clip (only 10 frames!) and stream-copy to full duration in <1s
+        light_base_clip = os.path.join(build_dir, "v_seg_light_base_10s.mp4")
         subprocess.run(
             [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-loop", "1", "-framerate", "30", "-t", f"{outro_dur:.3f}",
-                "-i", outro_slate,
-                "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
-                "-r", "30",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-g", "30",
+                "-loop", "1", "-framerate", "1", "-t", "10",
+                "-i", single_img,
+                "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+                "-r", "1", "-g", "1",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-tune", "stillimage",
                 "-pix_fmt", "yuv420p", "-an",
-                outro_seg,
+                light_base_clip,
             ],
             check=True,
         )
-        video_segments.append(outro_seg)
+
+        main_looped_track = os.path.join(build_dir, "v_seg_main_hud_loop.mp4")
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-stream_loop", "-1",
+                "-i", light_base_clip,
+                "-t", f"{total_audio_dur:.3f}",
+                "-c:v", "copy",
+                main_looped_track,
+            ],
+            check=True,
+        )
+        try:
+            os.remove(light_base_clip)
+        except OSError:
+            pass
+
+        video_segments = [main_looped_track]
+    else:
+        print("\n[Multiplexer] Assembling 5-Minute Rolling HUD Video + Outro Card...", flush=True)
+        outro_slate = os.path.join(build_dir, "outro_slate_card.jpg")
+        has_outro = os.path.exists(outro_slate)
+        outro_dur = 15.0 if has_outro else 0.0
+        main_video_dur = max(10.0, total_audio_dur - outro_dur)
+
+        # 1. Build (or reuse) the 5-minute (300s) 10-background animated HUD loop
+        master_loop_5m = build_5min_hud_loop_video(blocks, build_dir, loop_duration_sec=300.0, fps=30, animate_images=animate_hud_images)
+
+        # 2. Stream-copy the 5-minute loop across the entire main audiobook duration (instantaneous)
+        main_looped_track = os.path.join(build_dir, "v_seg_main_hud_loop.mp4")
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-stream_loop", "-1",
+                "-i", master_loop_5m,
+                "-t", f"{main_video_dur:.3f}",
+                "-c:v", "copy",
+                main_looped_track,
+            ],
+            check=True,
+        )
+
+        video_segments = [main_looped_track]
+
+        # 3. Append 15s Outro Card encoded at matching 30fps yuv420p so concat -c copy is seamless
+        outro_seg = os.path.join(build_dir, "v_seg_outro.mp4")
+        if has_outro:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-loop", "1", "-framerate", "30", "-t", f"{outro_dur:.3f}",
+                    "-i", outro_slate,
+                    "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+                    "-r", "30",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-g", "30",
+                    "-pix_fmt", "yuv420p", "-an",
+                    outro_seg,
+                ],
+                check=True,
+            )
+            video_segments.append(outro_seg)
 
     v_manifest = os.path.join(build_dir, "v_segments_list.txt")
     with open(v_manifest, "w", encoding="utf-8") as f:

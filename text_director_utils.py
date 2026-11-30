@@ -170,7 +170,7 @@ FULLWIDTH_TO_ASCII = str.maketrans({
     '，': ', ', '。': '. ', '！': '! ', '？': '? ',
     '：': ': ', '；': '; ', '（': '(', '）': ')'
 })
-RE_ALPHANUM = re.compile(r'[a-zA-Z0-9]')
+RE_ALPHANUM = re.compile(r'[^\W_]', re.UNICODE)
 
 # SFX additions: only these exact keys may be emitted or staged.
 SFX_KEYS = frozenset({
@@ -328,6 +328,258 @@ def cache_set(key: str, value: Any, expire_seconds: Optional[int] = 86400 * 7):
     except Exception:
         pass
 
+
+try:
+    from deep_translator import GoogleTranslator
+    DEEP_TRANSLATOR_AVAILABLE = True
+except ImportError:
+    GoogleTranslator = None
+    DEEP_TRANSLATOR_AVAILABLE = False
+
+from language_voices import get_language_profile, normalize_lang_code
+
+
+import random
+import threading
+
+_GTRANS_LOCK = threading.Lock()
+_GTRANS_LAST_CALL = 0.0
+
+_GTRANS_ENDPOINTS = [
+    ("https://translate.googleapis.com/translate_a/single", {"client": "gtx", "dt": "t"}),
+    ("https://clients5.google.com/translate_a/t", {"client": "dict-chrome-ex"}),
+]
+
+
+def _call_google_translate_direct(chunk: str, target_lang: str, source_lang: str = "auto") -> str:
+    """
+    Calls Google's public keyless translation endpoints directly over HTTPS using httpx.
+    Rotates between translate.googleapis.com (client=gtx) and clients5.google.com on 429.
+    """
+    global _GTRANS_LAST_CALL
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/json, text/plain, */*",
+    }
+
+    last_err = None
+    for attempt in range(1, 5):
+        base_url, extra_params = _GTRANS_ENDPOINTS[(attempt - 1) % len(_GTRANS_ENDPOINTS)]
+        params = {
+            **extra_params,
+            "sl": source_lang,
+            "tl": target_lang,
+            "q": chunk,
+        }
+        with _GTRANS_LOCK:
+            elapsed = time.monotonic() - _GTRANS_LAST_CALL
+            if elapsed < 0.65:
+                time.sleep(0.65 - elapsed + random.uniform(0.05, 0.25))
+            try:
+                resp = httpx.post(base_url, data=params, headers=headers, timeout=20.0)
+                _GTRANS_LAST_CALL = time.monotonic()
+
+                if resp.status_code == 429:
+                    raise RuntimeError("HTTP 429 Too Many Requests")
+                resp.raise_for_status()
+
+                data = resp.json()
+                # Format 1 (translate_a/single): [[["translated", "orig", ...], ...], ...]
+                if isinstance(data, list) and data and isinstance(data[0], list):
+                    pieces = [seg[0] for seg in data[0] if isinstance(seg, list) and seg and seg[0]]
+                    if pieces:
+                        return "".join(pieces)
+                # Format 2 (clients5 translate_a/t): ["translated"] or [["translated", "en"]]
+                if isinstance(data, list) and data:
+                    if isinstance(data[0], str):
+                        return data[0]
+                    if isinstance(data[0], list) and data[0] and isinstance(data[0][0], str):
+                        return data[0][0]
+            except Exception as exc:
+                _GTRANS_LAST_CALL = time.monotonic()
+                last_err = exc
+
+        time.sleep((2.5 * attempt) + random.uniform(0.4, 1.2))
+
+    raise RuntimeError(f"Direct Google Translate failed after retries: {last_err}")
+
+HINDI_BOLCHAL_LEXICON_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "hindi_bolchal_lexicon.json",
+)
+
+_BOLCHAL_UNIFIED_REGEX: Optional[re.Pattern] = None
+_BOLCHAL_LITERAL_MAP: Dict[str, str] = {}
+_BOLCHAL_REGEX_LIST: List[Tuple[re.Pattern, str]] = []
+
+# Matches any Latin/digit word char OR any Devanagari consonant, vowel, matra, or nukta
+_HI_WORD_CHAR = r"[\w\u0900-\u097F]"
+
+
+def _wrap_hindi_word_boundaries(pattern: str) -> str:
+    p = pattern.strip()
+    if not p:
+        return p
+    if not p.startswith(("(?<!", "^", r"\b")):
+        p = rf"(?<!{_HI_WORD_CHAR})" + p
+    if not p.endswith(("?!)", "$", r"\b")):
+        p = p + rf"(?!{_HI_WORD_CHAR})"
+    return p
+
+
+def _init_bolchal_hindi_engine() -> None:
+    global _BOLCHAL_UNIFIED_REGEX, _BOLCHAL_LITERAL_MAP, _BOLCHAL_REGEX_LIST
+    if _BOLCHAL_UNIFIED_REGEX is not None or _BOLCHAL_REGEX_LIST:
+        return
+
+    raw_rules: List[Tuple[str, str]] = []
+    if os.path.isfile(HINDI_BOLCHAL_LEXICON_PATH):
+        try:
+            with open(HINDI_BOLCHAL_LEXICON_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if isinstance(v, str):
+                        raw_rules.append((k, v))
+                    elif isinstance(v, dict):
+                        for sub_k, sub_v in v.items():
+                            if isinstance(sub_v, str):
+                                raw_rules.append((sub_k, sub_v))
+        except Exception as exc:
+            print(f"[Bolchal Lexicon Warning] Failed loading '{HINDI_BOLCHAL_LEXICON_PATH}': {exc}", flush=True)
+
+    # Sort longest patterns first so multi-word phrases always take priority over single words
+    raw_rules.sort(key=lambda pair: len(pair[0]), reverse=True)
+
+    literal_map: Dict[str, str] = {}
+    literal_alternates: List[str] = []
+    regex_rules: List[Tuple[re.Pattern, str]] = []
+
+    for pat, repl in raw_rules:
+        pat_clean = pat.strip()
+        repl_clean = repl.strip()
+        if not pat_clean or pat_clean == repl_clean:
+            continue
+
+        # Pure literal words/phrases (no regex syntax) -> single-pass master regex
+        if not re.search(r"[\\^$.|?*+()\[\]{}]", pat_clean):
+            if pat_clean not in literal_map:
+                literal_map[pat_clean] = repl_clean
+                literal_alternates.append(re.escape(pat_clean))
+        else:
+            # Multi-word \s+ patterns -> single-pass regex with strict Devanagari boundaries
+            try:
+                regex_rules.append((re.compile(_wrap_hindi_word_boundaries(pat_clean)), repl_clean))
+            except re.error as rx_err:
+                print(f"[Bolchal Lexicon Warning] Invalid regex '{pat_clean}': {rx_err}", flush=True)
+
+    _BOLCHAL_LITERAL_MAP = literal_map
+    _BOLCHAL_REGEX_LIST = regex_rules
+    if literal_alternates:
+        _BOLCHAL_UNIFIED_REGEX = re.compile(
+            rf"(?<!{_HI_WORD_CHAR})(?:" + "|".join(literal_alternates) + rf")(?!{_HI_WORD_CHAR})"
+        )
+
+
+def apply_local_hindi_style(text: str) -> str:
+    """
+    Single-pass Bolchal Hindi converter with strict Devanagari character+matra boundaries.
+    Prevents double-substitution (e.g., पिता -> पापा will never be re-matched by पाप -> गुनाह).
+    """
+    if not text:
+        return text
+    _init_bolchal_hindi_engine()
+
+    out = text
+    # 1. Multi-word phrase patterns (e.g., "प्रतीक्षा कर रहे हैं")
+    for pat, repl in _BOLCHAL_REGEX_LIST:
+        out = pat.sub(repl, out)
+
+    # 2. Single-pass atomic word replacement (never re-scans already replaced text)
+    if _BOLCHAL_UNIFIED_REGEX is not None:
+        out = _BOLCHAL_UNIFIED_REGEX.sub(
+            lambda m: _BOLCHAL_LITERAL_MAP.get(m.group(0), m.group(0)),
+            out,
+        )
+
+    # 3. Fix common literal English-to-Hindi translation calques for natural storytelling
+    calque_fixes = [
+        (re.compile(r"खून\s+के\s+पूल"), "खून से लथपथ ज़मीन"),
+        (re.compile(r"इस्तीफा\s+देकर\s+मौत"), "हार मानकर मौत"),
+        (re.compile(r"निकला\s+तंबू\s+था"), "निकले टेंटेकल थे"),
+        (re.compile(r"कानों\s+को\s+फ़र्क़\s+रही\s+थीं"), "कानों को चीर रही थीं"),
+        (re.compile(r"18\s*साल\s+की\s+वर्जिन\s+कॉलेज\s+स्टूडेंट"), "18 साल का वर्जिन कॉलेज स्टूडेंट"),
+        (re.compile(r"डायमेंशन\s+की\s+जेब"), "पॉकेट डायमेंशन"),
+    ]
+    for c_pat, c_repl in calque_fixes:
+        out = c_pat.sub(c_repl, out)
+
+    return out
+
+
+def translate_text_google(
+    text: str,
+    target_lang: str = "hi",
+    source_lang: str = "auto",
+    max_chunk_chars: int = 3800,
+) -> str:
+    """Translates scraped text via keyless Google Translate endpoints in paragraph chunks with DiskCache."""
+    lang_code = normalize_lang_code(target_lang)
+    if not text or not text.strip() or lang_code == "en":
+        return text
+
+    cache_key = make_cache_key(f"gtrans_direct_{source_lang}_{lang_code}_bolchal_v3", text)
+    cached = cache_get(cache_key)
+    if isinstance(cached, str) and cached.strip():
+        return cached
+
+    paragraphs = text.split("\n\n")
+    chunks: List[str] = []
+    buf: List[str] = []
+    acc = 0
+    for p in paragraphs:
+        if acc + len(p) + 2 > max_chunk_chars and buf:
+            chunks.append("\n\n".join(buf))
+            buf = [p]
+            acc = len(p)
+        else:
+            buf.append(p)
+            acc += len(p) + 2
+    if buf:
+        chunks.append("\n\n".join(buf))
+
+    translated_parts: List[str] = []
+    all_succeeded = True
+
+    for chunk in chunks:
+        if not chunk.strip():
+            translated_parts.append(chunk)
+            continue
+
+        chunk_key = make_cache_key(f"gtrans_direct_chunk_{source_lang}_{lang_code}_bolchal_v3", chunk)
+        cached_chunk = cache_get(chunk_key)
+        if isinstance(cached_chunk, str) and cached_chunk.strip():
+            translated_parts.append(cached_chunk)
+            continue
+
+        try:
+            translated_chunk = _call_google_translate_direct(chunk, target_lang=lang_code, source_lang=source_lang)
+            if lang_code == "hi":
+                translated_chunk = apply_local_hindi_style(translated_chunk)
+            cache_set(chunk_key, translated_chunk, expire_seconds=86400 * 30)
+            translated_parts.append(translated_chunk)
+        except Exception as exc:
+            print(f"[Translator Warning] {exc}; keeping original text.", flush=True)
+            all_succeeded = False
+            translated_parts.append(chunk)
+
+    out_text = "\n\n".join(translated_parts)
+    if all_succeeded:
+        cache_set(cache_key, out_text, expire_seconds=86400 * 30)
+    return out_text
 
 def clean_and_parse_json(raw_text: str):
     clean = raw_text.strip()
@@ -1143,7 +1395,12 @@ def parse_chapter_via_gemini_director(
     max_narr_merge: int = 650,
     refresh_legacy_cache_for_sfx: bool = False,
     use_gemini_director: bool = True,
+    target_language: str = "en",
+    narrator_voice: Optional[str] = None,
+    system_voice: Optional[str] = None,
 ) -> list:
+    lang_code = normalize_lang_code(target_language)
+    voice_cfg = get_language_profile(lang_code, narrator_voice, system_voice)
     staged_chars = {}
     if os.path.exists(stage_file):
         try:
@@ -1157,10 +1414,19 @@ def parse_chapter_via_gemini_director(
     if not staged_chars:
         staged_chars = dict(FALLBACK_BASE_CHARACTERS)
 
-    if not use_gemini_director or not client or not GENAI_AVAILABLE:
-        if not use_gemini_director:
-            print(f"     [Director Mode] Gemini bypassed (use_gemini_director=False). Running direct fallback director...", flush=True)
-        return fallback_rule_based_staging(raw_text, staged_chars, max_narr_merge)
+    if lang_code != "en" or not use_gemini_director or not client or not GENAI_AVAILABLE:
+        if lang_code != "en":
+            print(f"     [Director Mode] Language='{lang_code}': Gemini disabled; routing to fallback director.", flush=True)
+        elif not use_gemini_director:
+            print("     [Director Mode] Gemini bypassed (use_gemini_director=False). Running fallback director...", flush=True)
+        return fallback_rule_based_staging(
+            raw_text,
+            staged_chars,
+            max_narr_merge=max_narr_merge,
+            target_language=lang_code,
+            narrator_voice=voice_cfg["narrator_voice"],
+            system_voice=voice_cfg["system_voice"],
+        )
 
     # Build active cast manifest with aliases, gender locks, and neural voice assignments
     char_manifest = []
@@ -1825,7 +2091,13 @@ ACTIVE STAGED CHARACTERS:
 
     if refined_staged:
         try:
-            sync_new_characters_to_staging(stage_file, refined_staged)
+            sync_new_characters_to_staging(
+                stage_file,
+                refined_staged,
+                target_language=lang_code,
+                narrator_voice=voice_cfg["narrator_voice"],
+                system_voice=voice_cfg["system_voice"],
+            )
         except Exception as sync_err:
             print(f"     [Staging Warning] Character sync encountered an issue: {sync_err}", flush=True)
         return refined_staged
@@ -1837,8 +2109,22 @@ ACTIVE STAGED CHARACTERS:
 # FALLBACK RULE-BASED STAGING
 # =====================================================================
 
-def fallback_rule_based_staging(text: str, char_map: dict, max_narr_merge: int = 650) -> list:
-    return run_comprehensive_fallback_director(text, char_map, max_narr_merge=max_narr_merge)
+def fallback_rule_based_staging(
+    text: str,
+    char_map: dict,
+    max_narr_merge: int = 650,
+    target_language: str = "en",
+    narrator_voice: Optional[str] = None,
+    system_voice: Optional[str] = None,
+) -> list:
+    return run_comprehensive_fallback_director(
+        text,
+        char_map,
+        max_narr_merge=max_narr_merge,
+        target_language=target_language,
+        narrator_voice=narrator_voice,
+        system_voice=system_voice,
+    )
 
 
 # =====================================================================
