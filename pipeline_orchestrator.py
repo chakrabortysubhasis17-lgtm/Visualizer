@@ -607,13 +607,24 @@ async def run_audiobook_pipeline(config: dict) -> dict:
             return
 
         if light_mode:
+            r_start, r_end = blocks[0]["range"] if blocks else (start_ch, end_ch)
+            b_idx = blocks[0].get("index", 1) if blocks else 1
+            blk_cover = os.path.join(build_dir, f"cover_block_{r_start}_{r_end}.jpg")
+
             if verify_cover_integrity(primary_thumb):
                 log_success(f"Reusing existing single image for light video: '{primary_thumb}'")
                 return
 
-            log_info(f"[{novel_slug}] [Step 2: Visual Engine] Light video mode: generating single image '{os.path.basename(primary_thumb)}'...")
-            first_blk = dict(blocks[0]) if blocks else {"index": 0, "range": (start_ch, end_ch)}
-            first_blk["cover_file"] = primary_thumb
+            log_info(f"[{novel_slug}] [Step 2: Visual Engine] Light video mode: generating single image '{os.path.basename(blk_cover)}'...")
+            first_blk = dict(blocks[0]) if blocks else {"index": b_idx, "range": (r_start, r_end)}
+            first_blk.setdefault("index", b_idx)
+            first_blk.setdefault("range", (r_start, r_end))
+            first_blk.setdefault("topic", config.get("default_topic", novel_slug))
+            custom_cov_prompt = config.get("cover_prompt") or config.get("image_prompt")
+            if custom_cov_prompt:
+                first_blk["prompt"] = custom_cov_prompt
+                first_blk["cover_prompt"] = custom_cov_prompt
+            first_blk["cover_file"] = blk_cover
             try:
                 res = ensure_block_cover_jit(
                     first_blk,
@@ -627,18 +638,16 @@ async def run_audiobook_pipeline(config: dict) -> dict:
             except Exception as vis_err:
                 log_warning(f"Light cover generation notice: {vis_err}")
 
-            if not verify_cover_integrity(primary_thumb):
-                b_idx = first_blk.get("index", 1)
-                r_start, r_end = first_blk.get("range", (start_ch, end_ch))
-                for raw_cand in (
-                    os.path.join(build_dir, f"cover_block_{r_start}_{r_end}.jpg"),
-                    os.path.join(build_dir, f"raw_block_{b_idx}.jpg"),
-                    os.path.join(build_dir, f"raw_block_{b_idx:02d}.jpg"),
-                    os.path.join(build_dir, f"raw_block_{r_start}_{r_end}.jpg"),
-                ):
-                    if verify_cover_integrity(raw_cand):
-                        shutil.copy2(raw_cand, primary_thumb)
-                        break
+            for raw_cand in (
+                blk_cover,
+                os.path.join(build_dir, f"raw_block_{b_idx}.jpg"),
+                os.path.join(build_dir, f"raw_block_{b_idx:02d}.jpg"),
+                os.path.join(build_dir, "raw_block_0.jpg"),
+                os.path.join(build_dir, f"raw_block_{r_start}_{r_end}.jpg"),
+            ):
+                if verify_cover_integrity(raw_cand):
+                    shutil.copy2(raw_cand, primary_thumb)
+                    break
 
             if not verify_cover_integrity(primary_thumb):
                 _create_fallback_cover_image(primary_thumb, label=novel_slug)
@@ -1265,6 +1274,8 @@ async def run_audiobook_pipeline(config: dict) -> dict:
             subtitles_srt_path=subtitles_file,
             animate_hud_images=bool(config.get("animate_hud_images", True)),
             light_mode=light_mode,
+            burn_subtitles=bool(config.get("burn_subtitles", True)),
+            primary_lang=target_lang,
         )
         log_success(f"Final Video rendered: '{final_video}'")
     else:

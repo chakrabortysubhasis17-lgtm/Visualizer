@@ -387,6 +387,206 @@
         "aliases": [
           "shi feng"
         ]
+      },
+      "king": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "king"
+        ]
+      },
+      "shadow": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "shadow"
+        ]
+      },
+      "first pet": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+6Hz",
+        "rate": "-4%",
+        "aliases": [
+          "first pet"
+        ]
+      },
+      "expert": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "expert"
+        ]
+      },
+      "sung jin-woo": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "sung jin-woo"
+        ]
+      },
+      "panicked mob": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "panicked mob"
+        ]
+      },
+      "dang": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "dang"
+        ]
+      },
+      "heart": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "heart"
+        ]
+      },
+      "male": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "male"
+        ]
+      },
+      "shrews": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "shrews"
+        ]
+      },
+      "elder": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "elder"
+        ]
+      },
+      "enemy assassin": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+6Hz",
+        "rate": "-4%",
+        "aliases": [
+          "enemy assassin"
+        ]
+      },
+      "quiet wolf": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-5%",
+        "aliases": [
+          "quiet wolf"
+        ]
+      },
+      "tiger": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "tiger"
+        ]
+      },
+      "blacksmith": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "blacksmith"
+        ]
+      },
+      "such": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "such"
+        ]
+      },
+      "berserker": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "berserker"
+        ]
+      },
+      "kobolds": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "kobolds"
+        ]
+      },
+      "tycoon": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "tycoon"
+        ]
+      },
+      "cloud": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "cloud"
+        ]
       }
     },
     "vocatives": {}

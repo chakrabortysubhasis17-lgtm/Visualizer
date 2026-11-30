@@ -17,4 +17,5 @@ token.json
 token*.json
 client_secret.json
 client_secret*.json
+output_*.json
 New folder/

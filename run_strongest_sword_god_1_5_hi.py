@@ -101,13 +101,21 @@ CONFIG = {
     "end_chapter": 5,
     "is_start": True,
     "default_topic": "Reincarnation of the Strongest Sword God",
+    "cover_prompt": (
+        "Dark fantasy VRMMO widescreen digital illustration in 16:9 aspect ratio, a determined young "
+        "East Asian swordsman standing before a glowing crimson-and-gold rift gate inside a grand medieval "
+        "fantasy city at twilight, holding a glowing runic sword and wearing a dark leather coat with a faint "
+        "silver-and-violet ring glinting on his hand, floating golden system light particles and swirling mist "
+        "in the air, dramatic volumetric rim lighting, deep shadows, cinematic concept art style, ultra-detailed, "
+        "high contrast, no text, no watermark, no logos"
+    ),
 
     "batch_size": 15,
     "parallel_chapters": 3,
     "global_max_tts": 6,
     "max_narration_merge": 550,
     "force_remaster": False,
-    "enable_subtitles": False,
+    "enable_subtitles": True,
 
     "strip_patterns": [
         r"Please\s+read\s+the\s+original\s+on\s+WebNovel[^\n]*",

@@ -2715,6 +2715,8 @@ def assemble_multi_image_video(
     subtitles_srt_path: Optional[Union[str, Dict[str, str]]] = None,
     animate_hud_images: bool = True,
     light_mode: bool = False,
+    burn_subtitles: bool = True,
+    primary_lang: str = "en",
 ):
     total_audio_dur = _probe_duration_sync(final_audio_path)
     if total_audio_dur <= 1.0:
@@ -2826,36 +2828,55 @@ def assemble_multi_image_video(
         "-i", final_audio_path,
     ]
 
+    iso_lang = "hin" if str(primary_lang).lower().startswith("hi") else "eng"
     valid_subs: Dict[str, str] = {}
+    primary_srt_file: Optional[str] = None
     if isinstance(subtitles_srt_path, str) and os.path.exists(subtitles_srt_path) and os.path.getsize(subtitles_srt_path) > 50:
-        valid_subs["eng"] = subtitles_srt_path
+        valid_subs[iso_lang] = subtitles_srt_path
+        primary_srt_file = subtitles_srt_path
     elif isinstance(subtitles_srt_path, dict):
         for lang_code, srt_p in subtitles_srt_path.items():
             if srt_p and os.path.exists(srt_p) and os.path.getsize(srt_p) > 50:
                 valid_subs[lang_code] = srt_p
+                if primary_srt_file is None:
+                    primary_srt_file = srt_p
 
-    for srt_path in valid_subs.values():
-        mux_cmd.extend(["-i", srt_path])
+    if burn_subtitles and primary_srt_file:
+        escaped_srt = os.path.abspath(primary_srt_file).replace("\\", "/").replace(":", "\\:")
+        mux_cmd.extend([
+            "-vf", f"subtitles='{escaped_srt}':force_style='FontName=Nirmala UI,FontSize=20,Bold=1,PrimaryColour=&H0000FFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=36'",
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            "-shortest",
+            output_video_path,
+        ])
+    else:
+        for srt_path in valid_subs.values():
+            mux_cmd.extend(["-i", srt_path])
 
-    mux_cmd.extend(["-map", "0:v:0", "-map", "1:a:0"])
+        mux_cmd.extend(["-map", "0:v:0", "-map", "1:a:0"])
 
-    if valid_subs:
-        for idx, lang_code in enumerate(valid_subs.keys()):
-            input_stream_idx = 2 + idx
-            mux_cmd.extend([
-                "-map", f"{input_stream_idx}:s:0",
-                f"-metadata:s:s:{idx}", f"language={lang_code}",
-                f"-metadata:s:s:{idx}", f"title={lang_code.upper()}"
-            ])
-        mux_cmd.extend(["-c:s", "mov_text"])
+        if valid_subs:
+            for idx, lang_code in enumerate(valid_subs.keys()):
+                input_stream_idx = 2 + idx
+                mux_cmd.extend([
+                    "-map", f"{input_stream_idx}:s:0",
+                    f"-metadata:s:s:{idx}", f"language={lang_code}",
+                    f"-metadata:s:s:{idx}", f"title={lang_code.upper()}"
+                ])
+            mux_cmd.extend(["-c:s", "mov_text"])
 
-    mux_cmd.extend([
-        "-c:v", "copy",
-        "-c:a", "copy",
-        "-movflags", "+faststart",
-        "-shortest",
-        output_video_path,
-    ])
+        mux_cmd.extend([
+            "-c:v", "copy",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            "-shortest",
+            output_video_path,
+        ])
 
     subprocess.run(mux_cmd, check=True)
 
