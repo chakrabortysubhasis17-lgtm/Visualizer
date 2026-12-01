@@ -25,13 +25,13 @@ HINDI_FEMALE_VOICES = [
 HINDI_PITCH_PROFILES: Dict[str, Dict[str, str]] = {
     # Hindi Male Voices
     "hi-IN-MadhurNeural": {
-        "abyssal_floor": "-4.0Hz", "grave_somber": "-3.5Hz", "grim_rumble": "-3.0Hz",
-        "menacing_growl": "-2.5Hz", "subdued_mournful": "-2.0Hz", "intimate_whisper": "-1.5Hz",
-        "authoritative_low": "-1.5Hz", "narrator_anchor": "+0.0Hz", "thoughtful_drawl": "-0.8Hz",
-        "conversational_mid": "+0.0Hz", "engaged_alert": "+0.8Hz", "neutral_statement": "+0.0Hz",
-        "buoyant_lift": "+1.5Hz", "inquisitive_tilt": "+1.8Hz", "lung_reset_entry": "+0.5Hz",
-        "tense_strained": "+1.5Hz", "urgent_command": "+2.2Hz", "alarmed_spike": "+2.6Hz",
-        "defiant_shout": "+3.0Hz", "frantic_screech": "+3.4Hz", "hysterical_peak": "+3.6Hz",
+        "abyssal_floor": "-4.8Hz", "grave_somber": "-4.0Hz", "grim_rumble": "-3.4Hz",
+        "menacing_growl": "-2.8Hz", "subdued_mournful": "-2.4Hz", "intimate_whisper": "-2.2Hz",
+        "authoritative_low": "-3.0Hz", "narrator_anchor": "-1.2Hz", "thoughtful_drawl": "-1.8Hz",
+        "conversational_mid": "+0.0Hz", "engaged_alert": "+1.8Hz", "neutral_statement": "-1.0Hz",
+        "buoyant_lift": "+2.5Hz", "inquisitive_tilt": "+3.0Hz", "lung_reset_entry": "+1.8Hz",
+        "tense_strained": "+2.4Hz", "urgent_command": "+3.2Hz", "alarmed_spike": "+3.8Hz",
+        "defiant_shout": "+4.2Hz", "frantic_screech": "+4.6Hz", "hysterical_peak": "+5.0Hz",
     },
     "hi-IN-AaravNeural": {
         "abyssal_floor": "-3.2Hz", "grave_somber": "-2.8Hz", "grim_rumble": "-2.2Hz",
@@ -111,13 +111,13 @@ HINDI_PITCH_PROFILES: Dict[str, Dict[str, str]] = {
 
     # Hindi Female Voice
     "hi-IN-SwaraNeural": {
-        "abyssal_floor": "-3.0Hz", "grave_somber": "-2.5Hz", "grim_rumble": "-2.0Hz",
-        "menacing_growl": "-1.5Hz", "subdued_mournful": "-1.2Hz", "intimate_whisper": "-1.0Hz",
-        "authoritative_low": "-0.8Hz", "narrator_anchor": "+0.0Hz", "thoughtful_drawl": "-0.5Hz",
-        "conversational_mid": "+0.0Hz", "engaged_alert": "+1.0Hz", "neutral_statement": "+0.0Hz",
-        "buoyant_lift": "+2.0Hz", "inquisitive_tilt": "+2.2Hz", "lung_reset_entry": "+0.8Hz",
-        "tense_strained": "+1.6Hz", "urgent_command": "+2.2Hz", "alarmed_spike": "+2.8Hz",
-        "defiant_shout": "+3.2Hz", "frantic_screech": "+3.5Hz", "hysterical_peak": "+3.8Hz",
+        "abyssal_floor": "-3.8Hz", "grave_somber": "-3.0Hz", "grim_rumble": "-2.4Hz",
+        "menacing_growl": "-1.8Hz", "subdued_mournful": "-1.5Hz", "intimate_whisper": "-1.4Hz",
+        "authoritative_low": "-1.2Hz", "narrator_anchor": "+0.0Hz", "thoughtful_drawl": "-0.8Hz",
+        "conversational_mid": "+0.0Hz", "engaged_alert": "+1.4Hz", "neutral_statement": "+0.0Hz",
+        "buoyant_lift": "+2.6Hz", "inquisitive_tilt": "+2.8Hz", "lung_reset_entry": "+1.2Hz",
+        "tense_strained": "+2.2Hz", "urgent_command": "+3.0Hz", "alarmed_spike": "+3.6Hz",
+        "defiant_shout": "+4.0Hz", "frantic_screech": "+4.4Hz", "hysterical_peak": "+4.8Hz",
     },
 
     # Bengali Female Voice
@@ -366,8 +366,8 @@ HINDI_MOOD_PITCH_DELTAS: Dict[str, Dict[str, float]] = {
 # Clamped strictly to [-5%, +5%] with 0% on no_mood
 HINDI_MOOD_RATE_DELTAS: Dict[str, Dict[str, int]] = {
     "hi-IN-MadhurNeural": {
-        "combat": 4, "triumph": 3, "playful": 2, "tension": 2, "no_mood": 0,
-        "intrigue": -1, "warmth": -2, "wonder": -2, "sorrow": -4, "dread": -5,
+        "combat": 7, "triumph": 5, "playful": 4, "tension": 3, "no_mood": 0,
+        "intrigue": -2, "warmth": -3, "wonder": -3, "sorrow": -6, "dread": -7,
     },
     "hi-IN-AaravNeural": {
         "combat": 5, "triumph": 4, "playful": 3, "tension": 3, "no_mood": 0,
@@ -398,8 +398,8 @@ HINDI_MOOD_RATE_DELTAS: Dict[str, Dict[str, int]] = {
         "intrigue": -1, "warmth": -2, "wonder": -2, "sorrow": -4, "dread": -5,
     },
     "hi-IN-SwaraNeural": {
-        "combat": 3, "triumph": 2, "playful": 2, "tension": 1, "no_mood": 0,
-        "intrigue": -1, "warmth": -2, "wonder": -2, "sorrow": -3, "dread": -4,
+        "combat": 6, "triumph": 4, "playful": 4, "tension": 2, "no_mood": 0,
+        "intrigue": -2, "warmth": -3, "wonder": -3, "sorrow": -5, "dread": -6,
     },
     "bn-IN-TanishaaNeural": {
         "combat": 4, "triumph": 3, "playful": 3, "tension": 2, "no_mood": 0,

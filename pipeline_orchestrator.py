@@ -145,6 +145,7 @@ def is_author_note_or_meta(text: str) -> bool:
         r"(?i)^\s*end\s+of\s+book\s+(?:one|two|three|\d+)\b",
         r"(?i)^\s*ch0*(\d+)\s+bonus\s+chapter\b",
         r"(?i)discord\.gg\/\S+",
+        r"(?i)\b(?:vip\s+senior\s+group|fan\s+points|book\s+friends\s+group|monthly\s+tickets?)\b",
     ]
     for pat in patterns:
         if re.search(pat, clean, flags=re.IGNORECASE):
@@ -393,7 +394,35 @@ def get_channel_intro_segments(
     male_pool = voice_cfg.get("male_voices") or [voice_cfg["narrator_voice"]]
     female_pool = voice_cfg.get("female_voices") or [voice_cfg["system_voice"]]
 
-    for seg in segments:
+    intro_tr_map: Dict[str, str] = {}
+    if lang_code != "en" and segments:
+        intro_inputs = []
+        for idx_i, s_i in enumerate(segments):
+            rd = (s_i.get("display_text") or s_i.get("text") or "").strip()
+            if rd:
+                intro_inputs.append((idx_i, rd))
+        if intro_inputs:
+            for idx_i, rd in intro_inputs:
+                try:
+                    protected_rd = re.sub(r"\bBeing\s+a\s+Bong\b", "BEING_A_BONG_BRAND", rd, flags=re.I)
+                    tr_val = translate_text_google(
+                        protected_rd,
+                        target_lang=lang_code,
+                        source_lang="en",
+                        max_chunk_chars=4600,
+                    )
+                    tr_val = re.sub(
+                        r"\b(?:being[\s_]+a[\s_]+bong[\s_]+brand|बीइंग[\s_]+अ[\s_]+बॉन्ग[\s_]+ब्रांड)\b",
+                        "Being a Bong",
+                        tr_val,
+                        flags=re.I,
+                    )
+                    if tr_val and tr_val.strip():
+                        intro_tr_map[str(idx_i)] = tr_val.strip()
+                except Exception as _intro_tr_err:
+                    log_warning(f"Intro segment {idx_i} translation notice: {_intro_tr_err}")
+
+    for seg_idx, seg in enumerate(segments):
         seg["language"] = lang_code
         seg["narrator_voice"] = voice_cfg["narrator_voice"]
         seg["system_voice"] = voice_cfg["system_voice"]
@@ -412,22 +441,51 @@ def get_channel_intro_segments(
         if lang_code != "en":
             raw_d = (seg.get("display_text") or seg.get("text") or "").strip()
             if raw_d:
-                tr_line = translate_text_google(raw_d, target_lang=lang_code, source_lang="en")
+                tr_line = intro_tr_map.get(str(seg_idx), raw_d)
                 tr_line = refine_text_grammar_and_punctuation(
                     tr_line, line_type=ltype, target_language=lang_code
                 )
+
                 if lang_code == "hi":
                     if tr_line and not re.search(r'[.!?…।][\]"\']?$', tr_line):
                         tr_line += "।"
                     tts_intro = re.sub(r"[\[\]*]", "", tr_line)
+                    tts_intro = re.sub(r"\bBeing\s+a\s+Bong\b", "बीइंग अ बॉन्ग", tts_intro, flags=re.I)
                     tts_intro = re.sub(r"[\u2014\u2013]|-{2,}|\.{2,}|…", ", ", tts_intro)
                     tts_intro = re.sub(r"\s+-\s+", ", ", tts_intro)
                     tts_intro = re.sub(r",\s*,+", ",", tts_intro)
                     seg["display_text"] = tr_line
                     seg["tts_text"] = re.sub(r"\s{2,}", " ", tts_intro).strip()
                     seg["text"] = tr_line
-                    if seg.get("pause_duration", 0.0) > 0.20:
-                        seg["pause_duration"] = 0.20
+
+                    lid = str(seg.get("line_id", ""))
+                    if "01a_dialogue" in lid:
+                        # Opener dialogue uses a distinct character voice & slower hook pace + 0.45s gap (WI-01, WI-02)
+                        if seg.get("voice") == voice_cfg["narrator_voice"]:
+                            alt_m = [v for v in male_pool if v != voice_cfg["narrator_voice"]]
+                            seg["voice"] = alt_m[0] if alt_m else voice_cfg["system_voice"]
+                        seg["pitch_tier"] = "inquisitive_tilt"
+                        seg["rate"] = "-3%"
+                        seg["pause_duration"] = 0.45
+                    elif "01b_narration" in lid:
+                        # Episode/chapter range announcement at brisk pace (WI-04)
+                        seg["rate"] = "+9%"
+                        seg["pause_duration"] = 0.25
+                    elif "02_trademark" in lid:
+                        # Brand greeting split from motto with distinct upbeat register (WI-05)
+                        seg["pitch_tier"] = "buoyant_lift"
+                        seg["rate"] = "+5%"
+                        seg["pause_duration"] = 0.25
+                    elif "03_cta" in lid:
+                        seg["rate"] = "+4%"
+                        seg["pause_duration"] = 0.25
+                    elif "04_bridge" in lid:
+                        # Deeper, steadier motto/bridge cadence (WI-05)
+                        seg["pitch_tier"] = "authoritative_low"
+                        seg["rate"] = "-3%"
+                        seg["pause_duration"] = 0.35
+                    elif seg.get("pause_duration", 0.0) > 0.25:
+                        seg["pause_duration"] = 0.25
                 else:
                     seg["display_text"] = tr_line
                     seg["tts_text"] = re.sub(r"[\[\]]", "", tr_line)
@@ -712,7 +770,7 @@ async def run_audiobook_pipeline(config: dict) -> dict:
     # ---------------------------------------------------------
     # STEPS 1 & 3: STREAMING PIPELINE (Producer -> Consumer via Queue)
     # ---------------------------------------------------------
-    parallel_chapters = config.get("parallel_chapters", 3)
+    parallel_chapters = config.get("parallel_chapters", 2 if target_lang != "en" else 3)
     global_max_tts = config.get("global_max_tts", 6)
     tts_workers_per_chapter = max(1, global_max_tts // parallel_chapters)
     narration_threshold = config.get("max_narration_merge", 650)
@@ -764,10 +822,13 @@ async def run_audiobook_pipeline(config: dict) -> dict:
             s = re.sub(r"गया\s+था([।.!?,\s])", r"गई थी\1", s)
             s = re.sub(r"रहा\s+था([।.!?,\s])", r"रही थी\1", s)
         s = re.sub(
-            r"(सीलिया|सिलिया|क्लीया|मिया|तानिया|किटी|लिलीथ)([^।.!?]{0,45})देख\s+रहा\s+था",
-            r"\1\2देख रही थी",
+            r"(सीलिया|सिलिया|क्लीया|मिया|तानिया|किटी|लिलीथ|बाई\s+रुओज़ू|बाई\s+रूओझू|लिन\s+पिंगर|लियू\s+सैन\s+की\s+बीवी)([^।.!?]{0,65})(कर|चाहता|सकता|सोच|देख|सहला|ले\s+जा|बनना\s+चाहता)\s+(?:रहा\s+)?था",
+            lambda m: f"{m.group(1)}{m.group(2)}{m.group(3).replace('चाहता', 'चाहती').replace('सकता', 'सकती')} रही थी"
+            if m.group(3) in ("कर", "सोच", "देख", "सहला", "ले जा")
+            else f"{m.group(1)}{m.group(2)}{m.group(3).replace('चाहता', 'चाहती').replace('सकता', 'सकती')} थी",
             s,
         )
+        s = re.sub(r"\bकुँवारा\s+(है\s+और\s+प्रेग्नेंट|मां|माँ|लड़की)", r"कुँवारी \1", s)
         return s
 
     def _merge_hindi_breath_groups(hi_rows: List[Dict[str, Any]], max_chars: int = 1100) -> List[Dict[str, Any]]:
@@ -915,8 +976,16 @@ async def run_audiobook_pipeline(config: dict) -> dict:
         effective_next = en_next_url or curr_url
 
         # 3. Translate text & map language voice IDs while keeping emotion/situation tags untouched
+        genre_hint = str(config.get("genre_profile") or config.get("default_topic") or "").strip().lower()
+        if "histor" in genre_hint or "period" in genre_hint or "pastoral" in genre_hint:
+            genre_hint = "historical_pastoral"
+        elif "litrpg" in genre_hint or "system" in genre_hint or "game" in genre_hint:
+            genre_hint = "modern_litrpg"
+        else:
+            genre_hint = ""
+
         if target_lang != "en":
-            title = translate_text_google(title, target_lang=target_lang, source_lang="en")
+            log_info(f"Ch {ch_num:03d}: Translating {len(rows)} segments into '{target_lang}'...")
             male_pool = voice_cfg.get("male_voices") or [narrator_voice]
             female_pool = voice_cfg.get("female_voices") or [system_voice]
 
@@ -948,25 +1017,103 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                         s_out = re.sub(g_pat, g_rep, s_out, flags=re.I)
                 return s_out
 
+            all_items_orig = [title] + unique_texts
+            all_items_clean = [_prep_litrpg_en_for_hi(t) for t in all_items_orig]
+
+            char_chunks: List[List[Tuple[int, str]]] = []
+            cur_chunk: List[Tuple[int, str]] = []
+            cur_chars = 0
+            max_payload_chars = 4400
+
+            for idx_item, c_txt in enumerate(all_items_clean):
+                tagged = f"〔{idx_item:04d}〕 {c_txt}"
+                if cur_chunk and (cur_chars + len(tagged) + 2) > max_payload_chars:
+                    char_chunks.append(cur_chunk)
+                    cur_chunk = [(idx_item, tagged)]
+                    cur_chars = len(tagged)
+                else:
+                    cur_chunk.append((idx_item, tagged))
+                    cur_chars += len(tagged) + 2
+            if cur_chunk:
+                char_chunks.append(cur_chunk)
+
+            log_info(f"Ch {ch_num:03d}: Translating {len(unique_texts)} segments in {len(char_chunks)} batch call(s)...")
+            indexed_results: Dict[int, str] = {}
+
+            for chunk_items in char_chunks:
+                joined_en = "\n\n".join(t_str for _, t_str in chunk_items)
+                joined_tr = translate_text_google(
+                    joined_en,
+                    target_lang=target_lang,
+                    source_lang="en",
+                    max_chunk_chars=4800,
+                    genre_hint=genre_hint,
+                )
+                matches = list(re.finditer(r"〔\s*0*(\d+)\s*〕", joined_tr))
+                for m_idx, m in enumerate(matches):
+                    item_id = int(m.group(1))
+                    start_pos = m.end()
+                    end_pos = matches[m_idx + 1].start() if (m_idx + 1) < len(matches) else len(joined_tr)
+                    seg_tr = re.sub(r"〔\s*\d+\s*〕", "", joined_tr[start_pos:end_pos]).strip()
+                    seg_tr = re.sub(r"^@\s*(?:SEG\d*\s*)?", "", seg_tr, flags=re.I).strip()
+                    if seg_tr:
+                        indexed_results[item_id] = seg_tr
+
+            def _needs_retranslate(src_txt: str, cand_txt: str) -> bool:
+                if not src_txt.strip() or not cand_txt.strip():
+                    return False
+                if cand_txt.strip() == src_txt.strip():
+                    return True
+                if target_lang == "hi":
+                    letters = [ch for ch in cand_txt if ch.isalpha()]
+                    if len(letters) >= 12:
+                        latin_cnt = sum(1 for ch in letters if "a" <= ch.lower() <= "z")
+                        if (latin_cnt / len(letters)) > 0.55:
+                            return True
+                return False
+
+            missing_indices: List[int] = []
+            for idx_all, o_item in enumerate(all_items_orig):
+                got_item = indexed_results.get(idx_all, "")
+                if not got_item or _needs_retranslate(all_items_clean[idx_all], got_item):
+                    missing_indices.append(idx_all)
+
+            if missing_indices:
+                fallback_batch = [all_items_clean[m_i] for m_i in missing_indices]
+                joined_fb = "\n\n<<<SEG_SPLIT>>>\n\n".join(fallback_batch)
+                tr_fb = translate_text_google(
+                    joined_fb,
+                    target_lang=target_lang,
+                    source_lang="en",
+                    max_chunk_chars=2400,
+                    genre_hint=genre_hint,
+                )
+                parts_fb = [p.strip() for p in re.split(r"\s*<<<\s*SEG_SPLIT\s*>>>\s*", tr_fb)]
+                if len(parts_fb) == len(missing_indices):
+                    for m_i, fb_val in zip(missing_indices, parts_fb):
+                        if fb_val and not _needs_retranslate(all_items_clean[m_i], fb_val):
+                            indexed_results[m_i] = fb_val
+
+                still_missing = [
+                    m_i for m_i in missing_indices
+                    if not indexed_results.get(m_i) or _needs_retranslate(all_items_clean[m_i], indexed_results[m_i])
+                ]
+                for m_i in still_missing:
+                    single_tr = translate_text_google(
+                        all_items_clean[m_i],
+                        target_lang=target_lang,
+                        source_lang="en",
+                        max_chunk_chars=2400,
+                        genre_hint=genre_hint,
+                    )
+                    if single_tr and single_tr.strip() and not _needs_retranslate(all_items_clean[m_i], single_tr):
+                        indexed_results[m_i] = single_tr.strip()
+
+            title = indexed_results.get(0, title)
             translated_map: Dict[str, str] = {}
-            if unique_texts:
-                cleaned_en_inputs = [_prep_litrpg_en_for_hi(ut) for ut in unique_texts]
-                batch_sz = 12
-                for b_start in range(0, len(unique_texts), batch_sz):
-                    b_orig = unique_texts[b_start:b_start + batch_sz]
-                    b_clean = cleaned_en_inputs[b_start:b_start + batch_sz]
-                    joined_en = "\n\n<<<SEG_BREAK>>>\n\n".join(b_clean)
-                    joined_tr = translate_text_google(joined_en, target_lang=target_lang, source_lang="en")
-                    split_tr = [part.strip() for part in re.split(r"\s*<<<SEG_BREAK>>>\s*", joined_tr)]
-                    if len(split_tr) == len(b_orig):
-                        for o_txt, c_txt, t_txt in zip(b_orig, b_clean, split_tr):
-                            ascii_chars = len(re.findall(r"[A-Za-z]", t_txt))
-                            if len(t_txt) > 25 and (ascii_chars / max(1, len(t_txt))) > 0.45:
-                                t_txt = translate_text_google(c_txt, target_lang=target_lang, source_lang="en")
-                            translated_map[o_txt] = t_txt
-                    else:
-                        for o_txt, c_txt in zip(b_orig, b_clean):
-                            translated_map[o_txt] = translate_text_google(c_txt, target_lang=target_lang, source_lang="en")
+            for u_idx, o_txt in enumerate(unique_texts, start=1):
+                translated_map[o_txt] = indexed_results.get(u_idx, o_txt)
+
 
             for r in rows:
                 ltype = r.get("line_type", "Narration")
@@ -1006,10 +1153,9 @@ async def run_audiobook_pipeline(config: dict) -> dict:
 
                         r["display_text"] = tr_line
                         tts_hi = re.sub(r"[\[\]*]", "", tr_line)
-                        tts_hi = re.sub(r"[\u2014\u2013]|-{2,}", " ... ", tts_hi)
-                        tts_hi = re.sub(r"\s+-\s+", " ... ", tts_hi)
-                        tts_hi = re.sub(r"\.{2,}|…", " ... ", tts_hi)
-                        tts_hi = re.sub(r"\.\.\.\s*[।.]+", "...", tts_hi)
+                        tts_hi = re.sub(r"[\u2014\u2013]|-{2,}", ", ", tts_hi)
+                        tts_hi = re.sub(r"\s+-\s+", ", ", tts_hi)
+                        tts_hi = re.sub(r"\.{2,}|…", ", ", tts_hi)
                         tts_hi = re.sub(r",\s*([।.!?…])", r"\1", tts_hi)
                         tts_hi = re.sub(r",\s*,+", ",", tts_hi)
                         r["tts_text"] = re.sub(r"\s{2,}", " ", tts_hi).strip()
@@ -1023,13 +1169,13 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                         r["text"] = tr_line
 
                 if target_lang == "hi":
-                    if r.get("pause_duration", 0.0) > 0.22:
-                        r["pause_duration"] = 0.22
+                    if r.get("pause_duration", 0.0) > 0.38:
+                        r["pause_duration"] = 0.38
                     if r.get("sfx") in ("short_breath_male", "short_breath_female", "rustle"):
                         r["sfx"] = ""
 
             if target_lang == "hi":
-                rows = _merge_hindi_breath_groups(rows, max_chars=550)
+                rows = _merge_hindi_breath_groups(rows, max_chars=480)
 
             sync_new_characters_to_staging(
                 stage_file,
@@ -1043,76 +1189,118 @@ async def run_audiobook_pipeline(config: dict) -> dict:
 
     async def step1_producer_scrape_and_parse():
         log_info(f"[{novel_slug}] [Streaming Pipe] Step 1 (Scraper/Director) & Step 3 (TTS) active concurrently...")
-        with httpx.Client(follow_redirects=True, timeout=30.0) as session:
-            curr_url = config.get("start_url")
-            for ch_num in range(start_ch, end_ch + 1):
-                title, rows, next_url = await asyncio.to_thread(
-                    _parse_single_chapter_sync, session, ch_num, curr_url
-                )
-                if rows is None:
-                    break
-                curr_url = next_url
-
-                # Normalize title pronunciation
-                title = sanitize_chapter_title(title)
-
-                # Clean text and filter out author notes across dual-text fields
-                cleaned_rows = []
-                for r in rows:
-                    txt = r.get("display_text") or r.get("text", "")
-                    if is_author_note_or_meta(txt):
-                        continue
-                    
-                    r["text"] = sanitize_audiobook_text(r.get("text", ""))
-                    if "display_text" in r and r["display_text"]:
-                        r["display_text"] = sanitize_audiobook_text(r["display_text"])
-                    if "tts_text" in r and r["tts_text"]:
-                        r["tts_text"] = sanitize_audiobook_text(r["tts_text"])
-                        r["tts_text"] = re.sub(r"\b(HP|MP|H P|M P)\s+perception\s+(second|minute)\b", r"\1 per \2", r["tts_text"], flags=re.I)
-
-                    r["sfx"] = normalize_sfx_key(r.get("sfx", ""))
-                    cleaned_rows.append(r)
-                rows = cleaned_rows
-
-                # Prepend dynamic intro to the first chapter in this run
-                if ch_num == start_ch:
-                    intro_hook = config.get("intro_hook", "")
-                    intro_segments = get_channel_intro_segments(
-                            start_chapter=start_ch,
-                            intro_hook=intro_hook,
-                            narrator_voice=narrator_voice,
-                            system_voice=system_voice,
-                            target_lang=target_lang,
-                            is_start=config.get("is_start"),
+        try:
+            with httpx.Client(follow_redirects=True, timeout=30.0) as session:
+                curr_url = config.get("start_url")
+                for ch_num in range(start_ch, end_ch + 1):
+                    title, rows, next_url = await asyncio.to_thread(
+                        _parse_single_chapter_sync, session, ch_num, curr_url
                     )
-                    non_intro_rows = [r for r in rows if not str(r.get("line_id", "")).startswith("intro_")]
-                    rows = intro_segments + non_intro_rows
+                    if rows is None:
+                        break
+                    curr_url = next_url
 
-                # Normalize all rows again after intro insertion so every staged row,
-                # including generated intro and pause segments, has a valid SFX field.
-                for r in rows:
-                    r["language"] = target_lang
-                    r["narrator_voice"] = narrator_voice
-                    r["system_voice"] = system_voice
-                    r["sfx"] = normalize_sfx_key(r.get("sfx", ""))
+                    # Normalize title pronunciation
+                    title = sanitize_chapter_title(title)
 
-                manifest_data = {"title": title, "rows": rows, "next_url": curr_url}
-                ch_json = os.path.join(build_dir, f"ch_{ch_num:03d}{lang_suffix}_staged.json")
-                if AIOFILES_AVAILABLE:
-                    async with aiofiles.open(ch_json, "w", encoding="utf-8") as f:
-                        await f.write(json.dumps(manifest_data, indent=2, ensure_ascii=False))
-                else:
-                    with open(ch_json, "w", encoding="utf-8") as f:
-                        json.dump(manifest_data, f, indent=2, ensure_ascii=False)
+                    # Explicitly apply any custom strip_patterns from config before standard sanitization
+                    extra_strip_regexes = []
+                    for pat_item in (config.get("strip_patterns") or []):
+                        if isinstance(pat_item, re.Pattern):
+                            extra_strip_regexes.append(pat_item)
+                        elif isinstance(pat_item, str) and pat_item.strip():
+                            try:
+                                extra_strip_regexes.append(re.compile(pat_item, re.IGNORECASE | re.DOTALL))
+                            except re.error as pat_err:
+                                log_warning(f"Invalid config strip_pattern '{pat_item}': {pat_err}")
 
-                await chapter_queue.put((ch_num, rows, title))
+                    def _apply_config_strip(val: str) -> str:
+                        if not val or not extra_strip_regexes:
+                            return val
+                        out_val = val
+                        for rx in extra_strip_regexes:
+                            out_val = rx.sub("", out_val)
+                        return re.sub(r"[ \t]{2,}", " ", out_val).strip()
 
-        log_info(f"[{novel_slug}] Persisting staged character discoveries to master registry...")
-        finalize_and_merge_master_registry(novel_slug, stage_file, target_language=target_lang)
-        log_success(f"Master novel_entities_registry{lang_suffix}.json updated successfully.")
+                    # Clean text and filter out author notes across dual-text fields
+                    cleaned_rows = []
+                    for r in rows:
+                        if "text" in r and r["text"]:
+                            r["text"] = _apply_config_strip(r["text"])
+                        if "display_text" in r and r["display_text"]:
+                            r["display_text"] = _apply_config_strip(r["display_text"])
+                        if "tts_text" in r and r["tts_text"]:
+                            r["tts_text"] = _apply_config_strip(r["tts_text"])
 
-        for _ in range(parallel_chapters):
-            await chapter_queue.put(None)
+                        txt = (r.get("display_text") or r.get("text") or "").strip()
+                        is_pause_row = (not txt and float(r.get("pause_duration", 0.0) or 0.0) > 0.0)
+                        if (not txt and not is_pause_row) or is_author_note_or_meta(txt):
+                            continue
+
+                        r["text"] = sanitize_audiobook_text(r.get("text", ""))
+                        if "display_text" in r and r["display_text"]:
+                            r["display_text"] = sanitize_audiobook_text(r["display_text"])
+                        if "tts_text" in r and r["tts_text"]:
+                            r["tts_text"] = sanitize_audiobook_text(r["tts_text"])
+                            r["tts_text"] = re.sub(r"\b(HP|MP|H P|M P)\s+perception\s+(second|minute)\b", r"\1 per \2", r["tts_text"], flags=re.I)
+
+                        r["sfx"] = normalize_sfx_key(r.get("sfx", ""))
+                        cleaned_rows.append(r)
+                    rows = cleaned_rows
+
+                    # Prepend or defer channel intro cleanly based on Reels vs. standard episode mode
+                    if ch_num == start_ch:
+                        intro_hook = config.get("intro_hook", "")
+                        intro_segments = get_channel_intro_segments(
+                                start_chapter=start_ch,
+                                intro_hook=intro_hook,
+                                narrator_voice=narrator_voice,
+                                system_voice=system_voice,
+                                target_lang=target_lang,
+                                is_start=config.get("is_start"),
+                        )
+                        non_intro_rows = [r for r in rows if not str(r.get("line_id", "")).startswith("intro_")]
+                        is_reel_mode = bool(config.get("is_reel", False) or light_mode)
+                        if is_reel_mode and target_lang == "hi" and len(intro_segments) > 1:
+                            rows = [intro_segments[0]] + non_intro_rows + intro_segments[1:]
+                        else:
+                            rows = intro_segments + non_intro_rows
+
+                    # Normalize all rows again after intro insertion
+                    for r in rows:
+                        r["language"] = target_lang
+                        r["narrator_voice"] = narrator_voice
+                        r["system_voice"] = system_voice
+                        r["sfx"] = normalize_sfx_key(r.get("sfx", ""))
+
+                    # Pre-TTS lint check for Hindi staging (in-memory only so async loop never blocks)
+                    if target_lang == "hi":
+                        try:
+                            for _r in rows:
+                                if _r.get("line_type") == "Dialogue" and _r.get("voice") == narrator_voice:
+                                    _alt_pool = voice_cfg.get("male_voices") if str(_r.get("gender", "")).title() == "Male" else voice_cfg.get("female_voices")
+                                    if _alt_pool:
+                                        _r["voice"] = _alt_pool[0]
+                        except Exception as _lint_err:
+                            log_warning(f"Pre-TTS lint notice on Ch {ch_num:03d}: {_lint_err}")
+
+                    manifest_data = {"title": title, "rows": rows, "next_url": curr_url}
+                    ch_json = os.path.join(build_dir, f"ch_{ch_num:03d}{lang_suffix}_staged.json")
+                    if AIOFILES_AVAILABLE:
+                        async with aiofiles.open(ch_json, "w", encoding="utf-8") as f:
+                            await f.write(json.dumps(manifest_data, indent=2, ensure_ascii=False))
+                    else:
+                        with open(ch_json, "w", encoding="utf-8") as f:
+                            json.dump(manifest_data, f, indent=2, ensure_ascii=False)
+
+                    await chapter_queue.put((ch_num, rows, title))
+
+            log_info(f"[{novel_slug}] Persisting staged character discoveries to master registry...")
+            finalize_and_merge_master_registry(novel_slug, stage_file, target_language=target_lang)
+            log_success(f"Master novel_entities_registry{lang_suffix}.json updated successfully.")
+        finally:
+            for _ in range(parallel_chapters):
+                await chapter_queue.put(None)
 
     await step1_producer_scrape_and_parse()
 
@@ -1172,7 +1360,7 @@ async def run_audiobook_pipeline(config: dict) -> dict:
         s_stem, s_ext = os.path.splitext(base_subtitles)
         subtitles_file = f"{s_stem}_{target_lang}{s_ext or '.srt'}"
     build_srt_subtitles(all_subtitles, subtitles_file)
-    log_success(f"English Master Subtitles written: '{subtitles_file}'")
+    log_success(f"Master Subtitles ({target_lang}) written: '{subtitles_file}'")
 
     # -------------------------------------------------------
     # PHASE 4: Audio Normalization (-14 LUFS) & VST3 Mastering
@@ -1284,14 +1472,19 @@ async def run_audiobook_pipeline(config: dict) -> dict:
     # Save Complete Upload Payload
     payload_file = None
     if generate_video:
-        payload_file = config.get("payload_file", os.path.join(build_dir, "upload_payload.json"))
+        base_payload = config.get("payload_file", os.path.join(build_dir, "upload_payload.json"))
+        if target_lang == "en":
+            payload_file = base_payload
+        else:
+            p_stem, p_ext = os.path.splitext(base_payload)
+            payload_file = f"{p_stem}_{target_lang}{p_ext or '.json'}"
         payload = {
             "snippet": {
                 "title": config.get("video_title", f"{novel_slug.upper()} Ch {start_ch}-{end_ch}"),
                 "description": f"{config.get('desc_header', '')}{chr(10).join(timestamps)}{config.get('desc_footer', '')}",
                 "tags": config.get("tags", []),
                 "categoryId": "24",
-                "defaultLanguage": "en-US"
+                "defaultLanguage": "hi-IN" if target_lang == "hi" else "en-US"
             },
             "status": {
                 "privacyStatus": config.get("privacy_status", "unlisted"),
@@ -1317,13 +1510,13 @@ async def run_audiobook_pipeline(config: dict) -> dict:
     # STEP 3: Closed-Loop Registry Final Safety Flush
     # ---------------------------------------------------------
     finalize_and_merge_master_registry(novel_slug, stage_file, target_language=target_lang)
-    log_success("Master novel_entities_registry.json merged and verified.")
+    log_success(f"Master novel_entities_registry{lang_suffix}.json merged and verified.")
 
     # ---------------------------------------------------------
     # PHASE 6: Multilingual Subtitles Engine
     # ---------------------------------------------------------
     subtitles_bundle = {}
-    if config.get("enable_subtitles", True):
+    if config.get("enable_subtitles", target_lang == "en"):
         log_info(f"[{novel_slug}] Starting Post-Render Multilingual Subtitle Translations...")
         target_langs = config.get("subtitle_languages", [
             "de", "es", "pt", "ru", "hi", "bn", "ms", "tl", "fr", "fi", "ja", "pl", "ur", "ar", "vi"

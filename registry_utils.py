@@ -66,20 +66,23 @@ def _map_voice_to_language(
     voice_cfg: dict,
     lang_code: str,
 ) -> str:
-    """Maps a character's voice to the active language profile while keeping English registry voices intact."""
-    key_low = char_key.strip().lower()
-    if key_low == "narrator" or gender == "Neutral":
-        return voice_cfg["narrator_voice"]
-    if key_low == "system":
-        return voice_cfg["system_voice"]
-    if lang_code == "en" and current_voice and not current_voice.lower().startswith(("hi-", "bn-", "en-in-", "gu-", "kn-", "mr-", "ta-", "te-")):
-        return current_voice
+    """Maps a character's voice to the active language profile with a safe fallback (WI-137)."""
+    try:
+        key_low = char_key.strip().lower()
+        if key_low == "narrator" or gender == "Neutral":
+            return voice_cfg["narrator_voice"]
+        if key_low == "system":
+            return voice_cfg["system_voice"]
+        if lang_code == "en" and current_voice and not current_voice.lower().startswith(("hi-", "bn-", "en-in-", "gu-", "kn-", "mr-", "ta-", "te-")):
+            return current_voice
 
-    pool = voice_cfg["female_voices"] if str(gender).strip().title() == "Female" else voice_cfg["male_voices"]
-    if current_voice in pool:
-        return current_voice
-    h = int(hashlib.md5((key_low or "actor").encode("utf-8")).hexdigest()[:6], 16)
-    return pool[h % len(pool)]
+        pool = voice_cfg["female_voices"] if str(gender).strip().title() == "Female" else voice_cfg["male_voices"]
+        if current_voice in pool:
+            return current_voice
+        h = int(hashlib.md5((key_low or "actor").encode("utf-8")).hexdigest()[:6], 16)
+        return pool[h % len(pool)]
+    except Exception:
+        return voice_cfg.get("narrator_voice", "en-US-ChristopherNeural")
 
 
 def _apply_language_voices_to_staged(
@@ -87,10 +90,13 @@ def _apply_language_voices_to_staged(
     target_language: str = "en",
     narrator_voice: Optional[str] = None,
     system_voice: Optional[str] = None,
+    novel_slug: Optional[str] = None,
 ) -> dict:
     lang_code = normalize_lang_code(target_language)
     voice_cfg = get_language_profile(lang_code, narrator_voice, system_voice)
     staged_data["language"] = lang_code
+    if novel_slug:
+        staged_data["novel_slug"] = novel_slug
 
     chars = staged_data.setdefault("characters", {})
     for c_key, c_val in chars.items():
@@ -126,8 +132,11 @@ def init_session_registry(
         try:
             with open(stage_file, "r", encoding="utf-8") as f:
                 staged_data = json.load(f)
+            stored_slug = staged_data.get("novel_slug")
+            if stored_slug and stored_slug != novel_slug:
+                staged_data = {"characters": {}, "vocatives": {}, "language": lang_code, "novel_slug": novel_slug}
             staged_data = _apply_language_voices_to_staged(
-                staged_data, lang_code, narrator_voice, system_voice
+                staged_data, lang_code, narrator_voice, system_voice, novel_slug=novel_slug
             )
             with open(stage_file, "w", encoding="utf-8") as f:
                 json.dump(staged_data, f, indent=2, ensure_ascii=False)
@@ -215,7 +224,9 @@ def sync_new_characters_to_staging(
         role = "system" if line_type == "System" else ("mc" if spk_lower in mc_aliases else "supporting_character")
 
         chars[spk_lower] = {
+            "display_name": spk,
             "gender": gender,
+            "age_category": seg.get("age_category", "young"),
             "role": role,
             "voice": voice,
             "pitch": pitch,

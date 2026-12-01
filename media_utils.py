@@ -46,9 +46,9 @@ from lexicon_utils import apply_pronunciation_lexicon
 
 # Internal audio-profile revisions. These invalidate only rendered audio caches
 # after mix/master settings change; synthesis, SFX selection and timing stay intact.
-BGM_MIX_PROFILE_VERSION = "voice_first_bgm_v2"
-VOICE_GAIN_PROFILE_VERSION = "voice_track_gain_3x_3d_v1"
-MASTERING_PROFILE_VERSION = "voice_first_master_v3"
+BGM_MIX_PROFILE_VERSION = "voice_first_bgm_v3"
+VOICE_GAIN_PROFILE_VERSION = "voice_track_gain_2x_3d_v4"
+MASTERING_PROFILE_VERSION = "voice_first_master_v4"
 
 # =====================================================================
 # SUBTITLE ENGINE DELEGATION (Maintains 100% Backwards Compatibility)
@@ -218,7 +218,13 @@ def resolve_dynamic_voice_pitch(
     total_hz = base_hz + mood_hz + velocity_hz + speaker_hz + pitch_drift
 
     if lang_code == "hi":
-        clamped_hz = max(-1.5, min(2.5, total_hz))
+        try:
+            is_actor_voice = (not is_narrator) and ("swara" not in voice_key.lower()) and ("aarohi" not in voice_key.lower()) and ("neerja" not in voice_key.lower())
+            if is_actor_voice and "madhur" in voice_key.lower() and abs(total_hz - (-1.0)) < 1.2:
+                total_hz += 2.2
+            clamped_hz = max(-5.5, min(5.5, total_hz))
+        except Exception:
+            clamped_hz = max(-5.5, min(5.5, total_hz))
     else:
         clamped_hz = max(-6.0, min(4.0, total_hz))
 
@@ -797,12 +803,16 @@ def calculate_sfx_overlap_timing(d_sfx: float, line_id: str = "") -> Tuple[float
     - Short (<= 1s): 100% solo lead, 0.0s bleed.
     - Full (1.0s - 3.0s): Solo lead is (d_sfx - 1.0s), bleed capped at 1.0s.
     """
-    d_clamped = min(3.0, max(0.1, float(d_sfx)))
+    raw_d = float(d_sfx) if d_sfx is not None and not math.isnan(float(d_sfx)) else 1.0
+    d_clamped = min(3.0, max(0.1, raw_d))
 
-    if d_clamped <= 1:
+    if d_clamped <= 1.0:
         return round(d_clamped, 3), 0.0
     elif d_clamped <= 3.0:
         t_bleed = round(0.5 * d_clamped, 2)
+        t_lead = round(d_clamped - t_bleed, 2)
+    else:
+        t_bleed = 1.0
         t_lead = round(d_clamped - t_bleed, 2)
 
     if line_id and t_bleed > 0.0:
@@ -1304,29 +1314,82 @@ async def synthesize_line_record(
             line_id=line_id
         )
 
-    # Global pace calibration: English lightly smoothed (-2%); Hindi conversational storytelling (~+5%/+6%)
+    # Situational rate shaping: differentiate calm/sorrow/whisper vs urgent/combat/shout tiers
     _rate_m = re.search(r'([+-]?\d+)', str(rate))
     _base_r = int(_rate_m.group(1)) if _rate_m else 0
+    _tier_rate_key = str(pitch_tier or "").strip().lower()
+    _tier_rate_delta = 0
+    if _tier_rate_key in ("hysterical_peak", "frantic_screech", "alarmed_spike", "urgent_command", "defiant_shout"):
+        _tier_rate_delta = 5
+    elif _tier_rate_key in ("tense_strained", "engaged_alert", "buoyant_lift", "lung_reset_entry"):
+        _tier_rate_delta = 2
+    elif _tier_rate_key in ("intimate_whisper", "subdued_mournful", "grave_somber", "thoughtful_drawl", "abyssal_floor"):
+        _tier_rate_delta = -5
+
     if lang_code == "hi":
         if is_system:
-            _hi_offset = 4
+            _hi_offset = 0
         elif is_narration:
-            _hi_offset = 6
+            _hi_offset = 1
         else:
-            _hi_offset = 9
-        rate = f"{max(-8, min(30, _base_r + _hi_offset)):+d}%"
+            _hi_offset = 2
+        rate = f"{max(-16, min(18, _base_r + _hi_offset + _tier_rate_delta)):+d}%"
     else:
         rate = f"{max(-30, min(40, _base_r - 2)):+d}%"
 
-    if lang_code != "hi" and is_actor and ("..." in text or "\u2026" in text or "\u2014" in text):
+    _pitch_m = re.search(r'([+-]?\d+)', str(pitch))
+    _base_hz_int = int(_pitch_m.group(1)) if _pitch_m else 0
+    _rate_m2 = re.search(r'([+-]?\d+)', str(rate))
+    _base_rate_int = int(_rate_m2.group(1)) if _rate_m2 else 0
+
+    def _shape_hindi_sentence_prosody(sent_txt: str) -> Tuple[str, str, float]:
+        try:
+            s_clean = sent_txt.strip()
+            tail_stripped = s_clean.rstrip('"\'”’)] ')
+            if tail_stripped.endswith("?"):
+                # Whole-clause inquisitive contour (+2 to +3Hz, -3% rate) so questions don't snap at the end
+                q_hz = max(-3, min(4, max(_base_hz_int + 2, 2)))
+                q_rate = max(-10, min(12, _base_rate_int - 3))
+                return f"{q_hz:+d}Hz", f"{q_rate:+d}%", 0.26
+            if tail_stripped.endswith("!"):
+                # Controlled exclamation delivery with punch and breath spacing (avoids "train" rush)
+                exc_boost = 3 if tail_stripped.endswith("!!") else 2
+                e_hz = max(-3, min(4, max(_base_hz_int + exc_boost, 2)))
+                e_rate = max(-10, min(12, _base_rate_int - 3))
+                return f"{e_hz:+d}Hz", f"{e_rate:+d}%", 0.30
+            return f"{_base_hz_int:+d}Hz", f"{_base_rate_int:+d}%", 0.18
+        except Exception:
+            return f"{_base_hz_int:+d}Hz", f"{_base_rate_int:+d}%", 0.18
+
+    # Build per-phrase specs: (phrase_text, phrase_pitch, phrase_rate, post_gap_sec)
+    phrase_specs: List[Tuple[str, str, str, float]] = []
+    if lang_code == "hi" and not is_system:
+        raw_hi_sents = [
+            s.strip()
+            for s in re.split(r'(?<=[।!?])\s+', text)
+            if s and RE_ALPHANUM.search(s)
+        ]
+        if not raw_hi_sents:
+            raw_hi_sents = [text]
+        for idx_s, s_item in enumerate(raw_hi_sents):
+            p_hz, p_rt, p_gap = _shape_hindi_sentence_prosody(s_item)
+            gap_after = p_gap if idx_s < len(raw_hi_sents) - 1 else 0.0
+            phrase_specs.append((s_item, p_hz, p_rt, gap_after))
+    elif lang_code != "hi" and is_actor and ("..." in text or "\u2026" in text or "\u2014" in text):
         raw_parts = [
             p.strip()
             for p in RE_ELLIPSIS_SPLIT.split(text)
             if p and p.strip() not in ("...", "\u2026", "\u2014") and RE_ALPHANUM.search(p)
         ]
-        actor_phrases = raw_parts if len(raw_parts) > 1 else [text]
+        if len(raw_parts) > 1:
+            ellipsis_gap = round(get_sub_perceptual_jitter(line_id, "ellipsis_gap", 0.30, 0.38), 3)
+            for idx_p, p_item in enumerate(raw_parts):
+                gap_after = ellipsis_gap if idx_p < len(raw_parts) - 1 else 0.0
+                phrase_specs.append((p_item, pitch, rate, gap_after))
+        else:
+            phrase_specs.append((text, pitch, rate, 0.0))
     else:
-        actor_phrases = [text]
+        phrase_specs.append((text, pitch, rate, 0.0))
 
     chunk_timeout = max(30.0, 20.0 + (len(text.split()) * 0.40))
     raw_tts_file = out_file + ".raw.mp3" if is_system else out_file
@@ -1346,8 +1409,9 @@ async def synthesize_line_record(
                         else active_system_voice
                     )
 
-            if len(actor_phrases) == 1:
-                comm = edge_tts.Communicate(actor_phrases[0], active_voice, pitch=pitch, rate=rate)
+            if len(phrase_specs) == 1:
+                p_txt, p_pitch, p_rate, _ = phrase_specs[0]
+                comm = edge_tts.Communicate(p_txt, active_voice, pitch=p_pitch, rate=p_rate)
                 async with sem:
                     if TTS_BURST_LIMITER:
                         async with TTS_BURST_LIMITER:
@@ -1356,11 +1420,10 @@ async def synthesize_line_record(
                         await asyncio.wait_for(comm.save(raw_tts_file), timeout=chunk_timeout)
             else:
                 sub_files = []
-                ellipsis_gap = round(get_sub_perceptual_jitter(line_id, "ellipsis_gap", 0.30, 0.38), 3)
-                for p_idx, phrase in enumerate(actor_phrases):
+                for p_idx, (phrase, p_pitch, p_rate, sub_pad) in enumerate(phrase_specs):
                     sub_raw = f"{out_file}.sub_raw_{p_idx}.mp3"
                     sub_clean = f"{out_file}.sub_{p_idx}.mp3"
-                    comm = edge_tts.Communicate(phrase, active_voice, pitch=pitch, rate=rate)
+                    comm = edge_tts.Communicate(phrase, active_voice, pitch=p_pitch, rate=p_rate)
                     async with sem:
                         if TTS_BURST_LIMITER:
                             async with TTS_BURST_LIMITER:
@@ -1368,7 +1431,6 @@ async def synthesize_line_record(
                         else:
                             await asyncio.wait_for(comm.save(sub_raw), timeout=chunk_timeout)
 
-                    sub_pad = ellipsis_gap if p_idx < len(actor_phrases) - 1 else 0.0
                     pad_clause = f",apad=pad_dur={sub_pad:.3f}" if sub_pad > 0.02 else ""
                     trim_af = (
                         "aresample=24000,aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=mono,"
@@ -1426,57 +1488,56 @@ async def synthesize_line_record(
                 )
                 is_dialogue = (_lt_clean == "dialogue")
 
-                # Trim Edge-TTS's bloated ~350ms trailing silence down to 95-135ms on Dialogue for snappy turn-taking
+                # Trim trailing silence ONLY on Hindi Dialogue so Narration retains natural breath falloff (WI-68, WI-69)
                 if lang_code == "hi":
-                    turn_trim = (
-                        ",areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-52dB,areverse,"
-                        "afade=t=in:st=0:d=0.010,areverse,afade=t=in:st=0:d=0.015,areverse"
-                    )
+                    if is_dialogue:
+                        hi_gap = round(get_sub_perceptual_jitter(line_id, "turn_gap", 0.12, 0.16), 3) if line_id else 0.14
+                        turn_trim = (
+                            ",areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-54dB,areverse,"
+                            f"afade=t=in:st=0:d=0.010,areverse,afade=t=in:st=0:d=0.018,areverse,apad=pad_dur={hi_gap:.3f}"
+                        )
+                    else:
+                        narr_gap = round(get_sub_perceptual_jitter(line_id, "narr_gap", 0.20, 0.28), 3) if line_id else 0.22
+                        turn_trim = f",afade=t=in:st=0:d=0.012,areverse,afade=t=in:st=0:d=0.025,areverse,apad=pad_dur={narr_gap:.3f}"
 
-                    # Deterministic per-character vocal timbre so different speakers never sound identical
+                    _is_female_hi = str(row.get("gender", "")).strip().title() == "Female" or any(
+                        tok in voice.lower() for tok in ("swara", "aarohi", "neerja")
+                    )
+                    hi_deess = "equalizer=f=6500:t=q:w=2.0:g=-2.5," if _is_female_hi else ""
+
+                    # Deterministic per-character vocal timbre so different speakers never sound identical (WI-16, WI-111, WI-112)
                     actor_timbre = ""
                     if is_actor and speaker_name:
                         sp_h = int(hashlib.md5(speaker_name.strip().lower().encode("utf-8")).hexdigest()[:4], 16) % 5
                         if sp_h == 0:
-                            # Deeper chest resonance (elders / heavy baritone)
                             actor_timbre = "equalizer=f=165:t=q:w=1.1:g=2.4,equalizer=f=3200:t=q:w=1.4:g=-0.8,"
                         elif sp_h == 1:
-                            # Crisp youthful presence (MC / agile leads)
                             actor_timbre = "equalizer=f=240:t=q:w=1.2:g=-1.2,equalizer=f=3600:t=q:w=1.3:g=2.4,"
                         elif sp_h == 2:
-                            # Warm velvet midrange (heroines / gentle characters)
                             actor_timbre = "equalizer=f=260:t=q:w=1.1:g=2.0,equalizer=f=4800:t=q:w=1.4:g=-1.0,"
                         elif sp_h == 3:
-                            # Sharp bright edge (rivals / energetic speakers)
                             actor_timbre = "equalizer=f=210:t=q:w=1.2:g=-1.5,equalizer=f=4000:t=q:w=1.3:g=2.6,"
                         else:
-                            # Balanced natural studio presence
                             actor_timbre = "equalizer=f=3300:t=q:w=1.4:g=1.4,"
 
                     _tier_low = str(pitch_tier or "").strip().lower()
-                    _voice_gain_comp = 3.2 if "prabhat" in voice.lower() else (1.5 if is_actor else 0.0)
+                    _voice_gain_comp = 9.0 if "prabhat" in voice.lower() else (7.5 if is_actor else 6.5)
                     if _tier_low in ("intimate_whisper", "subdued_mournful"):
-                        _dyn_gain = f"{_voice_gain_comp - 0.8:+.1f}dB"
-                    elif _tier_low in ("defiant_shout", "hysterical_peak", "alarmed_spike", "urgent_command"):
+                        _dyn_gain = f"{_voice_gain_comp - 1.0:+.1f}dB"
+                    elif _tier_low in ("defiant_shout", "hysterical_peak", "alarmed_spike", "urgent_command") or "!" in text:
                         _dyn_gain = f"{_voice_gain_comp + 1.5:+.1f}dB"
                     else:
                         _dyn_gain = f"{_voice_gain_comp:+.1f}dB"
 
-                    if bgm_mood == "no_mood":
-                        voice_gain_filter = (
-                            ",highpass=f=85,"
-                            + (actor_timbre or "equalizer=f=3200:t=q:w=1.3:g=1.1,")
-                            + f"volume={_dyn_gain},"
-                            "alimiter=limit=0.92:attack=8:release=70:level=disabled"
-                        )
-                    else:
-                        voice_gain_filter = (
-                            ",highpass=f=85,"
-                            + (actor_timbre or "equalizer=f=190:t=q:w=1.2:g=1.1,equalizer=f=3200:t=q:w=1.3:g=1.4,")
-                            + "acompressor=threshold=-22dB:ratio=2.0:attack=16:release=110:makeup=1.5dB,"
-                            f"volume={_dyn_gain},"
-                            "alimiter=limit=0.92:attack=8:release=70:level=disabled"
-                        )
+                    narr_warm_eq = "equalizer=f=185:t=q:w=1.2:g=2.2,equalizer=f=3100:t=q:w=1.5:g=1.6,equalizer=f=7500:t=q:w=1.5:g=1.0,"
+                    voice_gain_filter = (
+                        ",highpass=f=85,"
+                        + hi_deess
+                        + (actor_timbre or narr_warm_eq)
+                        + "acompressor=threshold=-21dB:ratio=2.6:attack=14:release=110:makeup=3.5dB,"
+                        f"volume={_dyn_gain},"
+                        "alimiter=limit=0.98:attack=5:release=50:level=disabled"
+                    )
                 else:
                     # Fluid English Dialogue turn-trim (preserves soft consonant endings) & natural dynamic vocal chain
                     if is_dialogue:
@@ -1953,10 +2014,10 @@ def master_final_audio(
         pedalboard_ok = master_audio_with_pedalboard(working_source, pedalboard_staged)
         if pedalboard_ok:
             source_audio = pedalboard_staged
-            audio_filter = "volume=0.0dB,equalizer=f=3200:t=q:w=1.5:g=0.8,loudnorm=I=-15.5:TP=-1.5:LRA=9,apad=pad_dur=15"
+            audio_filter = "volume=5.5dB,equalizer=f=3200:t=q:w=1.5:g=0.8,loudnorm=I=-12.0:TP=-1.0:LRA=8,apad=pad_dur=15"
         else:
             source_audio = working_source
-            audio_filter = f"{BROADCAST_VOCAL_FILTER},loudnorm=I=-15.5:TP=-1.5:LRA=9,apad=pad_dur=15"
+            audio_filter = f"{BROADCAST_VOCAL_FILTER},volume=5.5dB,loudnorm=I=-12.0:TP=-1.0:LRA=8,apad=pad_dur=15"
 
         print("[Audio Master Engine] Applying EBU R128 loudness normalization & analog room tone (-54 dB)...", flush=True)
         
@@ -1968,12 +2029,20 @@ def master_final_audio(
             f"[master_clean][room_tone]amix=inputs=2:duration=first:weights=1 1:normalize=0[outa]"
         )
 
-        subprocess.run([
-            "ffmpeg", "-y", "-i", source_audio,
-            "-filter_complex", post_filter,
-            "-map", "[outa]",
-            "-c:a", "libmp3lame", "-b:a", "192k", "-ac", "2", final_audio_path
-        ], check=True)
+        res_master = subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", source_audio,
+                "-filter_complex", post_filter,
+                "-map", "[outa]",
+                "-c:a", "libmp3lame", "-b:a", "192k", "-ac", "2", final_audio_path,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if res_master.returncode != 0:
+            raise RuntimeError(f"FFmpeg mastering failed ({res_master.returncode}): {(res_master.stderr or '').strip()}")
         profile_temp_path = master_profile_path + ".tmp"
         try:
             with open(profile_temp_path, "w", encoding="utf-8") as profile_file:
@@ -2878,7 +2947,9 @@ def assemble_multi_image_video(
             output_video_path,
         ])
 
-    subprocess.run(mux_cmd, check=True)
+    res_mux = subprocess.run(mux_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if res_mux.returncode != 0:
+        raise RuntimeError(f"FFmpeg video mux failed ({res_mux.returncode}): {(res_mux.stderr or '').strip()}")
 
     for vs in video_segments:
         try:

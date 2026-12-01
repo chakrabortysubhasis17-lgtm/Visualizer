@@ -3,8 +3,10 @@ import re
 import time
 import math
 import json
+import random
 import hashlib
 import asyncio
+import threading
 import unicodedata
 import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
@@ -85,7 +87,7 @@ CONTAINER_SELECTORS = [
 
 # Clean UTF-8 brackets and standard regex '|' alternates
 RE_SYSTEM = re.compile(
-    r"(?:\[\vert{}【\vert{}〖\vert{}『\vert{}《\vert{}［\vert{}\{)(Ding!\vert{}System\vert{}Notice\vert{}Warning\vert{}Announcement\vert{}Prompt\vert{}Quest\vert{}Stat\vert{}Skill\vert{}Level\vert{}Lv\.\vert{}Inventory\vert{}Reward).*?(?:\]|】|〗|』|》|］|\})",
+    r"(?:\[|【|〖|『|《|［|\{)(?:Ding!|System|Notice|Warning|Announcement|Prompt|Quest|Stat|Skill|Level|Lv\.|Inventory|Reward).*?(?:\]|】|〗|』|》|］|\})",
     re.I
 )
 RE_SCENE_DIVIDER = re.compile(r"^(\s*[*~=_#-]\s*){3,}$", re.MULTILINE)
@@ -138,9 +140,6 @@ RE_INLINE_SPEAKER_PREFIX = re.compile(r'\[[A-Za-z0-9_\s\.\'-]+\]:\s*')
 
 # Stat/Interface unparsed question mark normalization
 RE_QUESTION_MARK_RUNS = re.compile(r'\?{2,}')
-
-# Stat/Interface unparsed question mark normalization
-RE_QUESTION_MARK_RUNS = re.compile(r'\?{3,}')
 
 # Onomatopoeia to audio SFX mapping dictionary
 ONOMATOPOEIA_MAP = {
@@ -366,7 +365,7 @@ def _call_google_translate_direct(chunk: str, target_lang: str, source_lang: str
     }
 
     last_err = None
-    for attempt in range(1, 5):
+    for attempt in range(1, 3):
         base_url, extra_params = _GTRANS_ENDPOINTS[(attempt - 1) % len(_GTRANS_ENDPOINTS)]
         params = {
             **extra_params,
@@ -376,10 +375,10 @@ def _call_google_translate_direct(chunk: str, target_lang: str, source_lang: str
         }
         with _GTRANS_LOCK:
             elapsed = time.monotonic() - _GTRANS_LAST_CALL
-            if elapsed < 0.65:
-                time.sleep(0.65 - elapsed + random.uniform(0.05, 0.25))
+            if elapsed < 0.85:
+                time.sleep(0.85 - elapsed + random.uniform(0.05, 0.20))
             try:
-                resp = httpx.post(base_url, data=params, headers=headers, timeout=20.0)
+                resp = httpx.post(base_url, data=params, headers=headers, timeout=12.0)
                 _GTRANS_LAST_CALL = time.monotonic()
 
                 if resp.status_code == 429:
@@ -402,7 +401,46 @@ def _call_google_translate_direct(chunk: str, target_lang: str, source_lang: str
                 _GTRANS_LAST_CALL = time.monotonic()
                 last_err = exc
 
-        time.sleep((2.5 * attempt) + random.uniform(0.4, 1.2))
+        time.sleep(0.25 * attempt)
+
+    # Fail-safe fallback 1: GoogleTranslator via deep_translator after brief cooldown
+    if DEEP_TRANSLATOR_AVAILABLE and GoogleTranslator is not None:
+        try:
+            time.sleep(1.5)
+            gt_text = GoogleTranslator(source=source_lang, target=target_lang).translate(chunk)
+            if isinstance(gt_text, str) and gt_text.strip() and gt_text.strip() != chunk.strip():
+                return gt_text.strip()
+        except Exception:
+            pass
+
+    # Fail-safe fallback 2: MyMemoryTranslator split into <=450-char sentences so no segment stays in English
+    try:
+        from deep_translator import MyMemoryTranslator
+        src_mm = "en-US" if source_lang in ("auto", "en") else source_lang
+        tgt_mm = "hi-IN" if target_lang == "hi" else target_lang
+        mm_translator = MyMemoryTranslator(source=src_mm, target=tgt_mm)
+        sub_sents = re.split(r'(?<=[.!?])\s+', chunk.strip())
+        mm_parts = []
+        for sub_s in sub_sents:
+            if not sub_s.strip():
+                continue
+            tr_s = mm_translator.translate(sub_s[:450])
+            mm_parts.append(tr_s.strip() if isinstance(tr_s, str) and tr_s.strip() else sub_s)
+        joined_mm = " ".join(mm_parts).strip()
+        if joined_mm and joined_mm != chunk.strip():
+            return joined_mm
+    except Exception:
+        pass
+
+    # Fail-safe fallback 2: Offline argostranslate if installed locally (WI-19, WI-137)
+    try:
+        import argostranslate.translate as _argos_tr
+        src_a = "en" if source_lang == "auto" else source_lang
+        ar_text = _argos_tr.translate(chunk, src_a, target_lang)
+        if isinstance(ar_text, str) and ar_text.strip():
+            return ar_text.strip()
+    except Exception:
+        pass
 
     raise RuntimeError(f"Direct Google Translate failed after retries: {last_err}")
 
@@ -484,14 +522,17 @@ def _init_bolchal_hindi_engine() -> None:
         )
 
 
-def apply_local_hindi_style(text: str) -> str:
+def apply_local_hindi_style(text: str, genre_hint: str = "") -> str:
     """
-    Single-pass Bolchal Hindi converter with strict Devanagari character+matra boundaries.
-    Prevents double-substitution (e.g., पिता -> पापा will never be re-matched by पाप -> गुनाह).
+    Single-pass Bolchal Hindi converter with strict Devanagari character+matra boundaries,
+    genre-aware tone filtering, and fail-safe pass-through.
     """
     if not text:
         return text
-    _init_bolchal_hindi_engine()
+    try:
+        _init_bolchal_hindi_engine()
+    except Exception:
+        return text
 
     out = text
     # 1. Multi-word phrase patterns (e.g., "प्रतीक्षा कर रहे हैं")
@@ -505,17 +546,45 @@ def apply_local_hindi_style(text: str) -> str:
             out,
         )
 
-    # 3. Fix common literal English-to-Hindi translation calques for natural storytelling
-    calque_fixes = [
-        (re.compile(r"खून\s+के\s+पूल"), "खून से लथपथ ज़मीन"),
-        (re.compile(r"इस्तीफा\s+देकर\s+मौत"), "हार मानकर मौत"),
-        (re.compile(r"निकला\s+तंबू\s+था"), "निकले टेंटेकल थे"),
-        (re.compile(r"कानों\s+को\s+फ़र्क़\s+रही\s+थीं"), "कानों को चीर रही थीं"),
-        (re.compile(r"18\s*साल\s+की\s+वर्जिन\s+कॉलेज\s+स्टूडेंट"), "18 साल का वर्जिन कॉलेज स्टूडेंट"),
-        (re.compile(r"डायमेंशन\s+की\s+जेब"), "पॉकेट डायमेंशन"),
-    ]
-    for c_pat, c_repl in calque_fixes:
-        out = c_pat.sub(c_repl, out)
+    # 3. Fix common literal English-to-Hindi calques, homographs & awkward phrasing with fail-safe guard (WI-35, WI-59, WI-60, WI-137)
+    try:
+        calque_fixes = [
+            (re.compile(r"खून\s+के\s+पूल"), "खून से लथपथ ज़मीन"),
+            (re.compile(r"इस्तीफा\s+देकर\s+मौत"), "हार मानकर मौत"),
+            (re.compile(r"निकला\s+तंबू\s+था"), "निकले टेंटेकल थे"),
+            (re.compile(r"कानों\s+को\s+फ़र्क़\s+रही\s+थीं"), "कानों को चीर रही थीं"),
+            (re.compile(r"18\s*साल\s+की\s+वर्जिन\s+कॉलेज\s+स्टूडेंट"), "18 साल का वर्जिन कॉलेज स्टूडेंट"),
+            (re.compile(r"डायमेंशन\s+की\s+जेब"), "पॉकेट डायमेंशन"),
+            (re.compile(r"छिपा\s+हुआ\s+दुआ"), "छिपा हुआ वरदान"),
+            (re.compile(r"पीठ\s+में\s+ठंडापन\s+जोड़ा"), "पीछे से ठंडे लहजे में जोड़ा"),
+            (re.compile(r"खेल\s+के\s+साथ\s+लौटने\s+के\s+बजाय"), "शिकार के साथ लौटने के बजाय"),
+            (re.compile(r"\bरिएक्शन\s+दे\s+सकते\b"), "जवाब दे सकते"),
+            (re.compile(r"\bडिसिप्लिन्ड\b"), "समझा दूँगा"),
+        ]
+        for c_pat, c_repl in calque_fixes:
+            out = c_pat.sub(c_repl, out)
+
+        if genre_hint == "historical_pastoral":
+            out = re.sub(r"\bविद्वान\b", "पढ़ा-लिखा", out)
+            out = re.sub(r"\bरिएक्शन\b", "प्रतिक्रिया", out)
+            out = re.sub(r"\bसरनेम\b", "उपनाम", out)
+        elif genre_hint == "modern_litrpg":
+            out = re.sub(r"\bपुनर्जन्म\b", "रीबर्थ", out)
+
+        out = re.sub(r"\s+है\s+ना\s*\?", r", है ना?", out)
+        out = re.sub(r"\s+समझे\s*\?", r", समझे?", out)
+        out = re.sub(
+            rf"(?<!{_HI_WORD_CHAR})([^\s।.!?,]+\s+के\s+[^\s।.!?,]+\s+के)\s+([^\s।.!?,]+\s+के)(?!{_HI_WORD_CHAR})",
+            r"\1, \2",
+            out,
+        )
+        out = re.sub(
+            rf"(?<!{_HI_WORD_CHAR})(धीरे|अलग|बड़ी|छोटी|एक|पल|कदम)\s+\1(?!{_HI_WORD_CHAR})",
+            r"\1-\1",
+            out,
+        )
+    except Exception:
+        return text
 
     return out
 
@@ -524,14 +593,16 @@ def translate_text_google(
     text: str,
     target_lang: str = "hi",
     source_lang: str = "auto",
-    max_chunk_chars: int = 3800,
+    max_chunk_chars: int = 4800,
+    genre_hint: str = "",
 ) -> str:
     """Translates scraped text via keyless Google Translate endpoints in paragraph chunks with DiskCache."""
     lang_code = normalize_lang_code(target_lang)
     if not text or not text.strip() or lang_code == "en":
         return text
 
-    cache_key = make_cache_key(f"gtrans_direct_{source_lang}_{lang_code}_bolchal_v3", text)
+    genre_suffix = f"_{genre_hint}" if genre_hint else ""
+    cache_key = make_cache_key(f"gtrans_direct_{source_lang}_{lang_code}{genre_suffix}_bolchal_v3", text)
     cached = cache_get(cache_key)
     if isinstance(cached, str) and cached.strip():
         return cached
@@ -559,7 +630,7 @@ def translate_text_google(
             translated_parts.append(chunk)
             continue
 
-        chunk_key = make_cache_key(f"gtrans_direct_chunk_{source_lang}_{lang_code}_bolchal_v3", chunk)
+        chunk_key = make_cache_key(f"gtrans_direct_chunk_{source_lang}_{lang_code}{genre_suffix}_bolchal_v3", chunk)
         cached_chunk = cache_get(chunk_key)
         if isinstance(cached_chunk, str) and cached_chunk.strip():
             translated_parts.append(cached_chunk)
@@ -568,7 +639,7 @@ def translate_text_google(
         try:
             translated_chunk = _call_google_translate_direct(chunk, target_lang=lang_code, source_lang=source_lang)
             if lang_code == "hi":
-                translated_chunk = apply_local_hindi_style(translated_chunk)
+                translated_chunk = apply_local_hindi_style(translated_chunk, genre_hint=genre_hint)
             cache_set(chunk_key, translated_chunk, expire_seconds=86400 * 30)
             translated_parts.append(translated_chunk)
         except Exception as exc:
@@ -1035,19 +1106,13 @@ def scrape_chapter_content(session, url: str, ch_num: int, default_topic: str = 
                 break
         except Exception as e:
             err_str = str(e)
-            if any(flag in err_str for flag in ("PROHIBITED_CONTENT", "BLOCKED", "SAFETY")):
-                print("     [Gemini Policy Block] Exception flagged policy violation. Routing to fallback director.", flush=True)
-                return []
-
             delay = extract_retry_delay_seconds(e, attempt)
-            is_503 = ("503" in err_str or "UNAVAILABLE" in err_str or "high demand" in err_str.lower())
-            tag = "Gemini 503 Overload" if is_503 else "Gemini Director"
-            print(f"     [{tag}] Request error (Attempt {attempt}/{max_retries}): {e}", flush=True)
-            if attempt < max_retries:
+            print(f"     [Scraper] Request error (Attempt {attempt}/{max_attempts}): {e}", flush=True)
+            if attempt < max_attempts:
                 print(f"     [Dynamic Cooldown] Waiting {delay:.1f}s before retrying...", flush=True)
                 time.sleep(delay)
-            elif is_503:
-                print("     [Gemini 503 Exhausted] All retries exhausted. Routing chunk to comprehensive fallback director.", flush=True)
+            else:
+                return f"Ch {ch_num:03d}: {default_topic} Phase {ch_num}", "", None
 
 
     current_url_str = str(effective_url).lower()
@@ -2131,35 +2196,48 @@ def fallback_rule_based_staging(
 # ASYNC I/O WRAPPERS (aiofiles Integration)
 # =====================================================================
 
+def _write_bytes_sync(filepath: str, raw_bytes: bytes) -> None:
+    with open(filepath, "wb") as f:
+        f.write(raw_bytes)
+
+
+def _write_text_sync(filepath: str, text_data: str) -> None:
+    with open(filepath, "w", encoding="utf-8") as f:
+        f.write(text_data)
+
+
+def _read_text_sync(filepath: str) -> str:
+    with open(filepath, "r", encoding="utf-8") as f:
+        return f.read()
+
+
 async def save_staged_json_async(filepath: str, data: Dict[str, Any]) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(filepath)), exist_ok=True)
     if ORJSON_AVAILABLE:
         raw_bytes = orjson.dumps(data, option=orjson.OPT_INDENT_2)
         if AIOFILES_AVAILABLE:
             async with aiofiles.open(filepath, "wb") as f:
                 await f.write(raw_bytes)
         else:
-            with open(filepath, "wb") as f:
-                f.write(raw_bytes)
+            await asyncio.to_thread(_write_bytes_sync, filepath, raw_bytes)
     else:
         text_data = json.dumps(data, indent=2, ensure_ascii=False)
         if AIOFILES_AVAILABLE:
             async with aiofiles.open(filepath, "w", encoding="utf-8") as f:
                 await f.write(text_data)
         else:
-            with open(filepath, "w", encoding="utf-8") as f:
-                f.write(text_data)
+            await asyncio.to_thread(_write_text_sync, filepath, text_data)
 
 
 async def load_staged_json_async(filepath: str) -> Optional[Dict[str, Any]]:
-    if not os.path.exists(filepath):
+    if not os.path.isfile(filepath):
         return None
     try:
         if AIOFILES_AVAILABLE:
             async with aiofiles.open(filepath, "r", encoding="utf-8") as f:
                 content = await f.read()
         else:
-            with open(filepath, "r", encoding="utf-8") as f:
-                content = f.read()
+            content = await asyncio.to_thread(_read_text_sync, filepath)
         return clean_and_parse_json(content)
     except Exception:
         return None

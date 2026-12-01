@@ -587,6 +587,410 @@
         "aliases": [
           "cloud"
         ]
+      },
+      "devour system": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "devour system"
+        ]
+      },
+      "zhang": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "zhang"
+        ]
+      },
+      "kin": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "kin"
+        ]
+      },
+      "ember": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "-8Hz",
+        "rate": "-4%",
+        "aliases": [
+          "ember"
+        ]
+      },
+      "yang qingzhou": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "-6Hz",
+        "rate": "-4%",
+        "aliases": [
+          "yang qingzhou"
+        ]
+      },
+      "respawn system": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "respawn system"
+        ]
+      },
+      "dragon": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "dragon"
+        ]
+      },
+      "wordless": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "wordless"
+        ]
+      },
+      "pretending": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "pretending"
+        ]
+      },
+      "snow": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "snow"
+        ]
+      },
+      "mage": {
+        "gender": "Female",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "mage"
+        ]
+      },
+      "waving slowly": {
+        "gender": "Male",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "waving slowly"
+        ]
+      }
+    },
+    "vocatives": {}
+  },
+  "abandoned-woman-busy-farming": {
+    "characters": {
+      "narrator": {
+        "display_name": "Narrator",
+        "gender": "Neutral",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "narrator",
+          "exposition",
+          "description"
+        ]
+      },
+      "mc": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "+6%",
+        "aliases": [
+          "host",
+          "mc",
+          "boss"
+        ]
+      },
+      "system": {
+        "display_name": "System",
+        "gender": "Female",
+        "line_type": "System",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "system",
+          "prompt",
+          "ding"
+        ]
+      },
+      "mob": {
+        "display_name": "Crowd",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+2Hz",
+        "rate": "+8%",
+        "aliases": [
+          "crowd",
+          "people",
+          "mob"
+        ]
+      },
+      "girl": {
+        "display_name": "Girl",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "girl"
+        ]
+      },
+      "beauty": {
+        "display_name": "Beauty",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "beauty"
+        ]
+      },
+      "elf queen": {
+        "display_name": "Elf Queen",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "elf queen"
+        ]
+      },
+      "female lead": {
+        "display_name": "Female Lead",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "female lead"
+        ]
+      },
+      "bystander": {
+        "display_name": "Bystander",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "bystander"
+        ]
+      },
+      "bai yihong": {
+        "display_name": "Bai Yihong",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "bai yihong"
+        ]
+      },
+      "lin": {
+        "display_name": "Lin",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "lin"
+        ]
+      },
+      "huang wanyun": {
+        "display_name": "Huang Wanyun",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "huang wanyun"
+        ]
+      },
+      "liu": {
+        "display_name": "Liu",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "liu"
+        ]
+      },
+      "village head": {
+        "display_name": "Village Head",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "village head"
+        ]
+      },
+      "mother": {
+        "display_name": "Mother",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "mother"
+        ]
+      },
+      "charlestons wife": {
+        "display_name": "Charlestons Wife",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "charlestons wife"
+        ]
+      },
+      "ruozhu": {
+        "display_name": "Ruozhu",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "ruozhu"
+        ]
+      },
+      "floki": {
+        "display_name": "Floki",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "floki"
+        ]
+      },
+      "elder": {
+        "display_name": "Elder",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "elder"
+        ]
+      },
+      "allen": {
+        "display_name": "Allen",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+7Hz",
+        "rate": "-4%",
+        "aliases": [
+          "allen"
+        ]
+      },
+      "bai ze": {
+        "display_name": "Bai Ze",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "bai ze"
+        ]
+      },
+      "princess": {
+        "display_name": "Princess",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "princess"
+        ]
+      },
+      "bai ruozhu": {
+        "display_name": "Bai Ruozhu",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+1Hz",
+        "rate": "-3%",
+        "aliases": [
+          "bai ruozhu"
+        ]
       }
     },
     "vocatives": {}

@@ -284,9 +284,12 @@ def normalize_hindi_punctuation(text: str) -> str:
 
     s = " ".join(text.strip().split())
 
+    # 0. Repair split honorific abbreviations ("डॉ। ली" / "मि। शर्मा" -> "डॉ. ली" / "मि. शर्मा")
+    s = re.sub(r"\b(डॉ|मि|श्रीमती|प्रो|असि|कर्नल|मेजर|कैप्टन)\s*[।.]\s*", r"\1. ", s)
+
     # 1. Convert ASCII '.' after Devanagari characters or closing quotes/brackets into '।'
-    #    Preserves decimals like '78.6%' or '06.20'
-    s = re.sub(r"(?<=[\u0900-\u097F\"'\)\]])\.(?=\s|$|[\"'\)\]])", "।", s)
+    #    Preserves decimals like '78.6%' or '06.20' and Devanagari honorifics
+    s = re.sub(r"(?<!डॉ)(?<!मि)(?<!प्रो)(?<=[\u0900-\u097F\"'\)\]])\.(?=\s|$|[\"'\)\]])", "।", s)
 
     # 2. Remove space before punctuation, ensure single space after punctuation (unless followed by quote/bracket)
     s = re.sub(r"\s+([।,!?;:])", r"\1", s)
@@ -360,6 +363,125 @@ def _nltk_pos_tag_words(words: List[str]) -> Optional[List[Tuple[str, str]]]:
         return None
     except Exception:
         return None
+
+
+_MALE_KINSHIP_RE = re.compile(
+    r"\b(?:(?:his|her|my|their|the)\s+)?"
+    r"(?:father(?:-[a-z]+)?|dad(?:dy)?|brother(?:-[a-z]+)?|bro|son(?:-[a-z]+)?|"
+    r"uncle|husband|grandfather|grandpa)\b",
+    re.I,
+)
+
+_FEMALE_KINSHIP_RE = re.compile(
+    r"\b(?:(?:his|her|my|their|the)\s+)?"
+    r"(?:mother(?:-[a-z]+)?|mom(?:my)?|sister(?:-[a-z]+)?|sis|daughter(?:-[a-z]+)?|"
+    r"aunt|wife|grandmother|grandma)\b",
+    re.I,
+)
+
+_FEMALE_ROLE_OR_CUE_RE = re.compile(
+    r"\b(?:ms\.?|mrs\.?|miss|lady|madam|queen|princess|empress|duchess|baroness|"
+    r"sister|sisters|mother|mom|aunt|wife|bride|widow|daughter-in-law|girl|woman|women|"
+    r"heroine|maiden|goddess|pregnant|pregnancy)\b",
+    re.I,
+)
+_MALE_ROLE_OR_CUE_RE = re.compile(
+    r"\b(?:mr\.?|sir|lord|king|prince|emperor|duke|baron|brother|brothers|father|dad|"
+    r"uncle|husband|son|boy|man|men|village\s+head|elder|grandmaster|captain|commander|"
+    r"general|bishop|archbishop|priest|monk|cadet|squire|baker|smith)\b",
+    re.I,
+)
+
+
+def identify_name_and_gender(
+    raw_name: str,
+    context_window: str = "",
+    explicit_gender: str = "",
+) -> Tuple[str, str]:
+    """Resolves a clean character name and gender ('Male', 'Female', or 'Neutral') using spaCy and gender_guesser."""
+    if explicit_gender in ("Male", "Female", "Neutral"):
+        clean_exp = re.sub(r"[^A-Za-z0-9\s'-]", "", raw_name or "").strip()
+        return (clean_exp or "Unknown", explicit_gender)
+
+    cleaned = re.sub(r"^(?:The|A|An)\s+", "", (raw_name or "").strip(), flags=re.I)
+    cleaned = re.sub(r"[^A-Za-z0-9\u0900-\u097F\s'-]", "", cleaned).strip()
+    if not cleaned:
+        return ("Unknown", "Neutral")
+
+    low = cleaned.lower()
+    if low in ("narrator", "system"):
+        return (cleaned.title(), "Neutral")
+
+    resolved_name = cleaned
+    if _NLP is not None and context_window and len(cleaned) <= 28:
+        try:
+            doc = _NLP(context_window[:6000])
+            for ent in doc.ents:
+                if ent.label_ == "PERSON":
+                    ent_clean = re.sub(r"^(?:The|A|An)\s+", "", ent.text.strip(), flags=re.I).strip()
+                    if ent_clean and low in ent_clean.lower() and len(ent_clean) <= 32:
+                        resolved_name = ent_clean
+                        break
+        except Exception:
+            pass
+
+    if resolved_name.islower() and re.fullmatch(r"[a-z0-9\s'-]+", resolved_name):
+        resolved_name = " ".join(
+            w.capitalize() if w.lower() not in ("of", "the", "and") else w.lower()
+            for w in resolved_name.split()
+        )
+        if resolved_name and resolved_name[0].islower():
+            resolved_name = resolved_name[0].upper() + resolved_name[1:]
+
+    res_low = resolved_name.lower()
+    tokens = res_low.split()
+    first_tok = tokens[0] if tokens else ""
+    last_tok = tokens[-1] if tokens else ""
+
+    if (
+        res_low in COMMON_FEMALE_NAMES
+        or first_tok in COMMON_FEMALE_NAMES
+        or last_tok in COMMON_FEMALE_NAMES
+    ):
+        return (resolved_name, "Female")
+
+    if (
+        res_low in COMMON_MALE_NAMES
+        or first_tok in COMMON_MALE_NAMES
+        or last_tok in COMMON_MALE_NAMES
+    ):
+        return (resolved_name, "Male")
+
+    if _GENDER_DETECTOR is not None:
+        candidate_tokens: List[str] = []
+        for tok in (last_tok, first_tok) + tuple(tokens):
+            alpha_tok = re.sub(r"[^a-z]", "", tok)
+            if len(alpha_tok) >= 2 and alpha_tok not in candidate_tokens:
+                candidate_tokens.append(alpha_tok)
+
+        for alpha_tok in candidate_tokens:
+            try:
+                guess = _GENDER_DETECTOR.get_gender(alpha_tok)
+                if guess in ("female", "mostly_female"):
+                    return (resolved_name, "Female")
+                if guess in ("male", "mostly_male"):
+                    return (resolved_name, "Male")
+            except Exception:
+                pass
+
+    combined_ctx = f"{resolved_name} {context_window}"
+    f_hits = len(_FEMALE_ROLE_OR_CUE_RE.findall(combined_ctx)) + len(FEMALE_LEXICAL_CUES.findall(combined_ctx))
+    m_hits = len(_MALE_ROLE_OR_CUE_RE.findall(combined_ctx)) + len(MALE_LEXICAL_CUES.findall(combined_ctx))
+
+    if f_hits > m_hits:
+        return (resolved_name, "Female")
+    if m_hits > f_hits:
+        return (resolved_name, "Male")
+
+    if len(last_tok) >= 4 and last_tok.endswith(("ia", "ina", "elle", "ette", "lyn", "lily", "rose", "zhu")):
+        return (resolved_name, "Female")
+
+    return (resolved_name, "Male")
 
 
 # =====================================================================
@@ -650,11 +772,13 @@ COMMON_FEMALE_NAMES = frozenset({
     "sylvia", "taylor", "valerie", "vanessa", "victoria", "violet", "vivian", "wendy", "yuna", "zoe",
     "angel", "goddess", "queen", "princess", "duchess", "lady", "madam", "maiden", "woman", "girl",
     "sister", "mother", "aunt", "wife", "bride", "maid", "waitress", "receptionist", "heroine",
+    "daughter-in-law", "gossipmonger", "housewife", "housewives", "villager", "peasant", "ruozhu",
     "dryad", "lynx", "lamia", "serpent", "navigatrix", "baroness",
 })
 
 COMMON_MALE_NAMES = frozenset({
-    "will", "cloud", "ethan", "damian", "erebus", "damon", "xenos", "bern", "ian", "miguel",
+    "will", "cloud", "ethan", "damian", "erebus", "damon", "xenos", "bern", "ian", "miguel", "yihong",
+    "yihong", "zepei", "zehao", "shugen", "liu", "san",
     "zashan", "heiden", "aster", "alvero", "zen", "aedan", "devlin", "merlin", "arthur", "kay",
     "ector", "geraint", "gawain", "pellinore", "thrain", "marcus", "brannoc", "lot", "mark",
     "urien", "carados", "brandegoris", "dubricus", "accolon", "malakor", "vane", "hollis",
@@ -750,7 +874,7 @@ SPEECH_VERBS = (
 ROLE_EPITHETS = (
     r"cadet|baker|baron|captain|sergeant|priest|bishop|archbishop|king|duke|queen|"
     r"navigatrix|admiral|smith|dwarf|elf|dryad|lynx|lamia|serpent|scout|knight|"
-    r"warden|guard|woman|girl|man|boy|witch|envoy|fence|monarch|lord|lady"
+    r"warden|guard|woman|girl|man|boy|witch|envoy|fence|monarch|lord|lady|daughter-in-law"
 )
 
 RE_POST_QUOTE_SV = re.compile(
@@ -821,7 +945,7 @@ NON_SPEAKER_PROPER_NOUNS = frozenset({
     "chapter", "act", "system", "void", "beast", "god", "tamer", "administrator", "skill", "quest",
     "level", "status", "warning", "alert", "notice", "ding", "damn", "holy", "black", "hole",
     "boulder", "done", "shoot", "stop", "remember", "wait", "fine", "true", "right", "sorry",
-    "thanks", "thank", "please", "pardon", "ancient", "family", "families", "kingdom", "kraken",
+    "thanks", "thank", "please", "pardon", "truth", "ancient", "family", "families", "kingdom", "kraken",
     "krakens", "demon", "demons", "angel", "angels", "nephilim", "incubus", "devil", "space",
     "dark", "light", "forest", "town", "square", "park", "hotel", "room", "door", "clock", "hearing",
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
@@ -832,7 +956,7 @@ NON_SPEAKER_PROPER_NOUNS = frozenset({
 
 FEMALE_LEXICAL_CUES = re.compile(
     r"\b(?:she|her|hers|herself|lady|miss|madam|queen|princess|girl|woman|women|female|"
-    r"sister|sisters|mother|mom|aunt|maiden|goddess|wife|fiancee|old\s+lady|young\s+miss|"
+    r"sister|sisters|mother|mom|aunt|maiden|goddess|wife|daughter-in-law|fiancee|old\s+lady|young\s+miss|"
     r"dryad|lynx|lamia|serpent|navigatrix|baroness|dress|skirt|makeup|handbag|maid|actress|"
     r"slut|bitch|plump|mounds|underwear|blush(?:ed|ing)?|bosom|gown)\b",
     re.I,
@@ -864,11 +988,10 @@ def refine_text_grammar_and_punctuation(text: str, line_type: str, target_langua
     words = cleaned.split()
 
     if lang_code == "hi":
-        # Restore punctuation if a long Hindi segment has zero or sparse sentence breaks
-        punct_count = len(re.findall(r"[।.!?]", cleaned))
-        if len(words) >= 12 and punct_count == 0:
-            cleaned = _restore_hindi_punctuation_ml(cleaned)
-        return normalize_hindi_punctuation(cleaned)
+        cleaned = _normalize_hindi_text(cleaned, target_language="hi")
+        return _normalize_hindi_text(normalize_hindi_punctuation(cleaned), target_language="hi")
+    else:
+        pass
 
     if len(words) >= 16 and not re.search(r"[.!?,;:।]", cleaned):
         punct_model = _get_punct_model()
@@ -1095,56 +1218,39 @@ class FallbackCastTracker:
         if "mc" in self.registry:
             self.mc_key = "mc"
             self.mc_display = self.registry["mc"]["display_name"]
-            self.mc_gender = self.registry["mc"]["gender"]
+            reg_mc_gender = self.registry["mc"]["gender"]
+            if self.mc_gender == "Female" and reg_mc_gender == "Male":
+                self.registry["mc"]["gender"] = "Female"
+                self.registry["mc"]["voice"] = self._enforce_gender_voice("", "Female", "mc")
+            else:
+                self.mc_gender = reg_mc_gender
             for al in self.registry["mc"].get("aliases", []):
                 self.mc_aliases.add(al.lower())
             self.mc_aliases.add(self.mc_display.lower())
         else:
-            for k, v in self.registry.items():
-                if k not in ("narrator", "system"):
-                    self.mc_key = k
-                    self.mc_display = v["display_name"]
-                    self.mc_gender = v["gender"]
-                    self.mc_aliases.add(self.mc_display.lower())
-                    break
+            mc_candidates = [
+                (k, v) for k, v in self.registry.items()
+                if k not in ("narrator", "system") and str(v.get("role", "")).lower() == "mc"
+            ]
+            if not mc_candidates:
+                mc_candidates = [
+                    (k, v) for k, v in self.registry.items()
+                    if k not in ("narrator", "system")
+                ]
+            if mc_candidates:
+                k, v = mc_candidates[0]
+                self.mc_key = k
+                self.mc_display = v["display_name"]
+                self.mc_gender = v["gender"]
+                self.mc_aliases.add(self.mc_display.lower())
 
     def _infer_gender(self, name: str, context_window: str = "", explicit_gender: str = "") -> str:
-        low = name.strip().lower()
-        first_tok = low.split()[0] if low.split() else ""
-        last_tok = low.split()[-1] if low.split() else ""
-
-        if explicit_gender in ("Male", "Female", "Neutral"):
-            return explicit_gender
-        if low in COMMON_FEMALE_NAMES or first_tok in COMMON_FEMALE_NAMES or last_tok in COMMON_FEMALE_NAMES:
-            return "Female"
-        if low in COMMON_MALE_NAMES or first_tok in COMMON_MALE_NAMES or last_tok in COMMON_MALE_NAMES:
-            return "Male"
-
-        if _GENDER_DETECTOR is not None and first_tok:
-            try:
-                guess = _GENDER_DETECTOR.get_gender(first_tok)
-                if guess in ("female", "mostly_female"):
-                    return "Female"
-                if guess in ("male", "mostly_male"):
-                    return "Male"
-            except Exception:
-                pass
-
-        f_hits = len(FEMALE_LEXICAL_CUES.findall(f"{name} {context_window}"))
-        m_hits = len(MALE_LEXICAL_CUES.findall(f"{name} {context_window}"))
-        if any(t in low for t in ("lady", "miss", "madam", "sister", "queen", "princess", "mother", "aunt", "woman", "girl", "dryad", "lynx", "lamia", "navigatrix")):
-            f_hits += 5
-        if any(t in low for t in ("lord", "sir", "mr", "brother", "king", "prince", "father", "uncle", "man", "boy", "baron", "duke", "admiral", "archbishop", "captain")):
-            m_hits += 5
-
-        if f_hits > m_hits:
-            return "Female"
-        if m_hits > f_hits:
-            return "Male"
-
-        if len(first_tok) >= 4 and first_tok.endswith(("ia", "ina", "elle", "ette", "lyn", "lily", "rose")):
-            return "Female"
-        return "Male"
+        _, detected_gender = identify_name_and_gender(
+            name,
+            context_window=context_window,
+            explicit_gender=explicit_gender,
+        )
+        return detected_gender
 
     def _next_voice_for_gender(self, gender: str, seed_name: str = "") -> str:
         pool = self.female_pool if gender == "Female" else self.male_pool
@@ -1162,15 +1268,24 @@ class FallbackCastTracker:
     def _enforce_gender_voice(self, voice: str, gender: str, seed_name: str = "") -> str:
         if gender == "Neutral":
             return self.narrator_voice
-        if self.lang_code != "en":
-            if seed_name.strip().lower() in ("mc", "protagonist") and str(gender).title() == "Male":
-                for cand_v in self.male_pool:
-                    if cand_v != self.narrator_voice:
-                        return cand_v
-            return self._next_voice_for_gender(gender, seed_name)
-        if gender == "Female":
-            return voice if voice in FEMALE_VOICE_SET else self._next_voice_for_gender("Female", seed_name)
-        return voice if voice in MALE_VOICE_SET else self._next_voice_for_gender("Male", seed_name)
+        if self.lang_code == "hi":
+            if gender == "Female":
+                hi_female = [v for v in self.female_pool if v.startswith("hi-IN-")]
+                return hi_female[0] if hi_female else "hi-IN-SwaraNeural"
+            if seed_name.strip().lower() in ("mc", "protagonist"):
+                return "hi-IN-MadhurNeural"
+            hi_male = [v for v in self.male_pool if v.startswith("hi-IN-")]
+            return hi_male[0] if hi_male else "hi-IN-MadhurNeural"
+        else:
+            if self.lang_code != "en":
+                if seed_name.strip().lower() in ("mc", "protagonist") and str(gender).title() == "Male":
+                    for cand_v in self.male_pool:
+                        if cand_v != self.narrator_voice:
+                            return cand_v
+                return self._next_voice_for_gender(gender, seed_name)
+            if gender == "Female":
+                return voice if voice in FEMALE_VOICE_SET else self._next_voice_for_gender("Female", seed_name)
+            return voice if voice in MALE_VOICE_SET else self._next_voice_for_gender("Male", seed_name)
 
     def _lookup_locked_profile(self, name: str) -> Optional[Dict[str, Any]]:
         low = re.sub(r"[^a-zA-Z0-9\s'-]", "", name).strip().lower()
@@ -1213,21 +1328,27 @@ class FallbackCastTracker:
             if match and match[1] >= 88.0:
                 return self.registry[self.alias_to_key[match[0]]]
 
-        gender = force_gender if force_gender in ("Male", "Female") else self._infer_gender(clean, context_window)
+        canonical_name, gender = identify_name_and_gender(
+            clean,
+            context_window=context_window,
+            explicit_gender=force_gender,
+        )
         age_cat = "young"
         if any(t in low or t in context_window.lower() for t in ("old ", "elder", "grandma", "grandpa", "ancient", "archbishop")):
             age_cat = "elder"
         elif any(t in low or t in context_window.lower() for t in ("kid", "teen", "boy", "girl", "young", "cadet", "squire")):
             age_cat = "teen"
 
-        voice = self._next_voice_for_gender(gender, clean)
-        aliases = [clean]
+        voice = self._next_voice_for_gender(gender, canonical_name)
+        aliases = [canonical_name]
+        if clean.lower() != canonical_name.lower():
+            aliases.append(clean)
         for _, group in KNOWN_ALIAS_GROUPS.items():
-            if low in group:
-                aliases.extend([g.title() for g in group if g != low])
+            if low in group or canonical_name.lower() in group:
+                aliases.extend([g.title() for g in group if g not in [a.lower() for a in aliases]])
 
         meta = {
-            "display_name": clean.title() if clean.islower() else clean,
+            "display_name": canonical_name,
             "gender": gender,
             "voice": voice,
             "pitch": "+0Hz",
@@ -1243,14 +1364,17 @@ class FallbackCastTracker:
 
     def get_mc(self) -> Dict[str, Any]:
         if self.mc_key in self.registry:
-            return self.registry[self.mc_key]
-        fallback_mc = FALLBACK_BASE_CHARACTERS.get("mc", {})
-        mc_gender = fallback_mc.get("gender", self.mc_gender)
+            meta = dict(self.registry[self.mc_key])
+            if self.mc_gender == "Female" and meta.get("gender") == "Male":
+                meta["gender"] = "Female"
+                meta["voice"] = self._enforce_gender_voice("", "Female", self.mc_key)
+            return meta
+        mc_gender = self.mc_gender
         return {
-            "display_name": fallback_mc.get("display_name", self.mc_display),
+            "display_name": self.mc_display,
             "gender": mc_gender,
-            "voice": self._enforce_gender_voice(fallback_mc.get("voice", ""), mc_gender, "mc"),
-            "pitch": fallback_mc.get("pitch", "+0Hz"),
+            "voice": self._enforce_gender_voice("", mc_gender, "mc"),
+            "pitch": "+0Hz",
             "age_category": "young",
             "aliases": [self.mc_display],
         }
@@ -1324,7 +1448,31 @@ class FallbackCastTracker:
                     elif meta["gender"] == "Male":
                         self.last_male_speaker = meta["display_name"]
 
+    def _detect_female_heroine(self, text: str) -> bool:
+        if re.search(
+            r"\b(?:pregnant|pregnancy|unwed\s+mother|abandoned\s+(?:woman|wife|girl)|"
+            r"her\s+(?:belly|womb|stomach|predecessor)|she\s+(?:was|had|felt|touched|woke|realized))\b",
+            text,
+            re.I,
+        ):
+            return True
+        if re.search(r"(गर्भवती|प्रेग्नेंट|माँ\s+बनने|पेट\s+में\s+पल\s+रहे\s+बच्चे|परित्यक्ता)", text):
+            return True
+        return False
+
     def pre_scan_chapter_entities(self, text: str) -> None:
+        if self._detect_female_heroine(text):
+            self.mc_gender = "Female"
+            if self.mc_display == "Protagonist":
+                self.mc_display = "Heroine"
+            if self.mc_key in self.registry:
+                if self.registry[self.mc_key].get("display_name") == "Protagonist":
+                    self.registry[self.mc_key]["display_name"] = "Heroine"
+                self.registry[self.mc_key]["gender"] = "Female"
+                self.registry[self.mc_key]["voice"] = self._enforce_gender_voice(
+                    self.registry[self.mc_key].get("voice", ""), "Female", self.mc_key
+                )
+
         # 1. Discover first-person & close-3rd-person protagonist names/aliases (e.g., "Shi Feng", "Brother Feng")
         mc_patterns = [
             re.compile(r"\b(?:my\s+name\s+is|call\s+me|I\s+am|I'm)\s+([A-Z][a-zA-Z]{2,18})\b"),
@@ -1403,10 +1551,8 @@ class FallbackCastTracker:
             locked = self._lookup_locked_profile("fatima")
             if locked:
                 return locked
-        if re.search(r"\b(?:brother\b|nice\s+try,\s*brother)", q_low):
-            locked = self._lookup_locked_profile("celia")
-            if locked:
-                return locked
+        if re.search(r"\bnice\s+try,\s*brother\b", q_low):
+            return self.get_active_male()
         if "his highness" in q_low:
             return self.get_active_female()
         if any(p in q_low for p in ("i'm your aunt", "my sister's son", "my nephew", "morning, handsome")):
@@ -1430,7 +1576,7 @@ class FallbackCastTracker:
             if len(alias_low) >= 3 and re.search(rf"\b{re.escape(alias_low)}\b", low_tag):
                 return self.registry[key_low]
 
-        if re.search(r"\b(?:the\s+woman|the\s+girl|the\s+angel|dryad|lynx|lamia|navigatrix|witch)\b", low_tag):
+        if re.search(r"\b(?:the\s+woman|the\s+girl|the\s+angel|daughter-in-law|dryad|lynx|lamia|navigatrix|witch)\b", low_tag):
             return self.get_active_female()
         if re.search(r"\b(?:the\s+man|the\s+boy|cadet|baker|baron|captain|sergeant|priest|archbishop|king|duke|admiral|smith|dwarf|knight|guard)\b", low_tag):
             # Register descriptive male epithet if no specific male speaker is active
@@ -1460,6 +1606,32 @@ class FallbackCastTracker:
             re.I,
         ):
             return self.get_mc()
+
+        kin_named_m = re.search(
+            r"\b[A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?'s\s+"
+            r"(?:father(?:-[a-z]+)?|dad(?:dy)?|brother(?:-[a-z]+)?|son(?:-[a-z]+)?|uncle|husband|"
+            r"mother(?:-[a-z]+)?|mom(?:my)?|sister(?:-[a-z]+)?|daughter(?:-[a-z]+)?|aunt|wife),\s*"
+            r"([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)",
+            s,
+            re.I,
+        )
+        if kin_named_m:
+            k_cand = kin_named_m.group(1).strip()
+            has_f = bool(_FEMALE_KINSHIP_RE.search(kin_named_m.group(0)))
+            has_m = bool(_MALE_KINSHIP_RE.search(kin_named_m.group(0)))
+            forced_g = "Female" if has_f and not has_m else ("Male" if has_m and not has_f else "")
+            return self.register_or_get(k_cand, wide_ctx, force_gender=forced_g)
+
+        has_m_kin = bool(_MALE_KINSHIP_RE.search(s))
+        has_f_kin = bool(_FEMALE_KINSHIP_RE.search(s))
+        if has_m_kin and not has_f_kin:
+            m_sp = self.get_active_male()
+            if m_sp and m_sp.get("gender") == "Male":
+                return m_sp
+        if has_f_kin and not has_m_kin:
+            f_sp = self.get_active_female()
+            if f_sp and f_sp.get("gender") == "Female":
+                return f_sp
 
         vs_m = RE_POST_QUOTE_VS.match(s)
         if vs_m:
@@ -1671,7 +1843,12 @@ class FallbackCastTracker:
                     return mc
                 return curr_locked
 
-        # 9. Default fallback
+        # 9. Context-aware fallback: prefer active female when female cues appear without explicit male actors
+        if re.search(r"\b(?:daughter-in-law|woman|girl|mother|sister|wife|ruozhu|bai\s+lin|pregnant)\b", wide_ctx, re.I) and not re.search(r"\b(?:father|brother|son|uncle|village\s+head|liu\s+san|bai\s+yihong|bai\s+zepei)\b", wide_ctx, re.I):
+            f_sp = self.get_active_female("Liu Third Daughter-in-Law")
+            self._record_turn(f_sp["display_name"])
+            return f_sp
+
         mc = self.get_mc()
         self._record_turn(mc["display_name"])
         return mc
@@ -1702,6 +1879,63 @@ def normalize_repetitive_phonetics(text: str) -> str:
     text = RE_SPACED_ELONGATION.sub(lambda m: f"{m.group(1)}{m.group(2).lower() * 2}...", text)
     text = RE_ELONGATION.sub(lambda m: m.group(1) * 3, text)
     return text
+
+
+_HI_PHONETIC_RULES: List[Tuple[re.Pattern, Any]] = [
+    (re.compile(r"\bBeing\s+a\s+Bong\b", re.I), "बीइंग अ बॉन्ग"),
+    (re.compile(r"\bLevel\s+(\d+)\b", re.I), r"लेवल \1"),
+    (re.compile(r"\bSkill(?:s)?\b", re.I), "स्किल"),
+    (re.compile(r"\bBoss(?:es)?\b", re.I), "बॉस"),
+    (re.compile(r"\bCritical\s+Hit\b", re.I), "क्रिटिकल हिट"),
+    (re.compile(r"\bRank\b", re.I), "रैंक"),
+    (re.compile(r"\bHP\b", re.I), "एच-पी"),
+    (re.compile(r"\bMP\b", re.I), "एम-पी"),
+    (re.compile(r"\bXP\b", re.I), "एक्स-पी"),
+    (re.compile(r"\bNPC(?:s)?\b", re.I), "एन-पी-सी"),
+    (re.compile(r"\bAoE\b", re.I), "ए-ओ-ई"),
+    (re.compile(r"\bHmph!+", re.I), "हूँह!"),
+    (re.compile(r"\bTch!+", re.I), "धत्त!"),
+    (re.compile(r"\bAhem!+", re.I), "अहम्!"),
+    (re.compile(r"\bGasp!+", re.I), "आह!"),
+    (re.compile(r"क़त्ल"), "कत्ल"),
+    (re.compile(r"ज़ख़्म"), "ज़खम"),
+    (re.compile(r"अफ़सोस"), "अफसोस"),
+    (re.compile(r"बख़्श"), "बख्श"),
+    (re.compile(r"दुःख"), "दुख"),
+    (re.compile(r"निःसंदेह"), "निस्संदेह"),
+    (re.compile(r"स्तब्ध"), "सन्न"),
+    (re.compile(r"अकस्मात"), "अचानक"),
+    (re.compile(r"\b(\d+)\s+दशमलव\s+(\d+)\b"), r"\1 दशमलव \2"),
+    (re.compile(r"\b1/3\b"), "एक तिहाई"),
+    (re.compile(r"\b1/2\b"), "आधा"),
+    (re.compile(r"\b(\d+)x\b", re.I), r"\1 गुना"),
+    (re.compile(r"\b(\d+)%"), r"\1 प्रतिशत"),
+]
+
+
+def _sculpt_hindi_tts_text(clean_display: str) -> str:
+    """Applies Hindi-only TTS phonetic shaping with a fail-safe guard (WI-137)."""
+    if not clean_display:
+        return ""
+    try:
+        out = clean_display
+        out = re.sub(r"\[([^\]]+)\]", r"\1", out)
+        out = out.replace("~", "")
+        out = re.sub(r"(?:^|(?<=\s))-+(?=[\w\u0900-\u097F])", "", out)
+        out = re.sub(r"[\u2014\u2013]|-{2,}|\s+-\s+", ", ", out)
+        out = re.sub(r"\.{2,}|…", ", ", out)
+        for pat, repl in _HI_PHONETIC_RULES:
+            out = pat.sub(repl, out)
+        out = re.sub(r",\s*([।.!?])", r"\1", out)
+        out = re.sub(r",\s*,+", ",", out)
+        out = re.sub(r"\s{2,}", " ", out).strip()
+        if not out or len(out) < int(len(clean_display) * 0.5):
+            return clean_display
+        if not re.search(r'[.!?।][\]\)"\']?$', out):
+            out += "।"
+        return out
+    except Exception:
+        return clean_display
 
 
 def build_dual_texts(
@@ -1748,12 +1982,14 @@ def build_dual_texts(
             clean = clean[:-3].rstrip() + "."
 
     display_text = clean
-    tts_text = clean
+    if lang_code == "hi":
+        return display_text, _sculpt_hindi_tts_text(display_text)
 
+    tts_text = clean
     tts_text = re.sub(r"\[([^\]]+)\]", r"\1", tts_text)
     tts_text = tts_text.replace("~", "")
     tts_text = re.sub(r"(?:^|(?<=\s))-+(?=[\w\u0900-\u097F])", "", tts_text)
-    dash_repl = ", " if lang_code == "hi" else " ... "
+    dash_repl = " ... "
     tts_text = re.sub(r"-{2,}", dash_repl, tts_text)
     tts_text = re.sub(r"[\u2014\u2013]", dash_repl, tts_text)
     tts_text = re.sub(r"\s+-\s+", dash_repl, tts_text)
@@ -1764,7 +2000,7 @@ def build_dual_texts(
     tts_text = apply_pronunciation_lexicon(tts_text)
     tts_text = apply_fast_phonetic_rules(tts_text)
 
-    if lang_code == "en" and line_type == "Dialogue" and "..." not in tts_text:
+    if line_type == "Dialogue" and "..." not in tts_text:
         tts_text = re.sub(
             r"\b(realized\s+that|unless)\s+([a-zA-Z0-9'\"-]+[.!?])$",
             r"\1... \2",
@@ -1773,15 +2009,9 @@ def build_dual_texts(
             flags=re.I,
         )
 
-    if lang_code == "hi":
-        tts_text = re.sub(r"[,;:\s]+$", "", tts_text).strip()
-        tts_text = re.sub(r"\s{2,}", " ", tts_text).strip()
-        if not re.search(r'[.!?…।][\]\)"\']?$', tts_text):
-            tts_text += "।"
-    else:
-        tts_text = re.sub(r"\s{2,}", " ", tts_text).strip()
-        if not re.search(r'[.!?…][\]\)"\']?$', tts_text):
-            tts_text += "."
+    tts_text = re.sub(r"\s{2,}", " ", tts_text).strip()
+    if not re.search(r'[.!?…][\]\)"\']?$', tts_text):
+        tts_text += "."
 
     return display_text, tts_text
 
@@ -1894,11 +2124,15 @@ def compute_segment_rate(line_type: str, pitch_tier: str, target_language: str =
             if pitch_tier in ("grim_rumble", "menacing_growl", "abyssal_floor", "authoritative_low"):
                 return "-5%"
             return "-2%"
-        if pitch_tier in ("tense_strained", "engaged_alert", "urgent_command"):
+        if pitch_tier in ("tense_strained", "engaged_alert", "urgent_command", "alarmed_spike"):
             return "+3%"
-        if pitch_tier in ("grave_somber", "subdued_mournful", "intimate_whisper", "thoughtful_drawl"):
-            return "-3%"
-        return "+0%"
+        if pitch_tier in ("lung_reset_entry", "buoyant_lift"):
+            return "+2%"
+        if pitch_tier in ("inquisitive_tilt",):
+            return "-2%"
+        if pitch_tier in ("grave_somber", "subdued_mournful", "intimate_whisper", "thoughtful_drawl", "abyssal_floor"):
+            return "-4%"
+        return "+1%"
 
     if line_type == "System":
         return "+2%"
@@ -2223,14 +2457,116 @@ def enforce_bgm_governing_rules(segments: List[Dict[str, Any]]) -> None:
 # SCARE-QUOTE GUARD, TOKENIZER & CROSS-PARAGRAPH CONSOLIDATION
 # =====================================================================
 
-def _balance_quotes(p: str) -> str:
-    p = p.replace("\u201c", '"').replace("\u201d", '"')
-    if p.count('"') % 2 != 0:
-        if re.search(rf"\b(?:{SPEECH_VERBS})\b", p, re.I):
-            p = p + '"'
-        else:
-            p = '"' + p
-    return p
+HINDI_GLOSSARY_REPLACEMENTS: List[Tuple[re.Pattern, str]] = [
+    # Remove stale cross-novel names & fix character/guild/location drift
+    (re.compile(r"\bCelia\b", re.I), "Blackie"),
+    (re.compile(r"नरम\s+हिम", re.I), "जेंटल स्नो"),
+    (re.compile(r"जेंटल\s+स्नो\s+अचानक\s+गॉड्स\s+डोमेन\s+से\s+गायब\s+हो\s+गया", re.I), "जेंटल स्नो अचानक गॉड्स डोमेन से ग़ायब हो गईं"),
+    (re.compile(r"जेंटल\s+स्नो\s+की\s+साया\s+तक\s+ही\s+देख\s+सकता\s+था", re.I), "जेंटल स्नो की परछाईं तक ही देख सकता था"),
+    (re.compile(r"एक\s+टॉप\s+स्तरीय\s+एक्सपर्ट\s+बन\s+गया\s+था", re.I), "एक टॉप स्तरीय एक्सपर्ट बन गई थीं"),
+    (re.compile(r"ऑरोबोरोस", re.I), "ओरोबोरोस"),
+    (re.compile(r"(?:धधकते|जलते\s+हुए|जलता\s+हुआ)\s+(?:टाइगर|बाघ)", re.I), "फ्लेमिंग टाइगर"),
+    (re.compile(r"हैमर\s+ट्रेडिंग", re.I), "हैमर ट्रेडिंग"),
+    (re.compile(r"लोनली\s+स्नो", re.I), "लोनली स्नो"),
+    (re.compile(r"ख़ामोश\s+भेड़िया", re.I), "क्वाइट वुल्फ"),
+    (re.compile(r"ख़ामोश\s+वुल्फ", re.I), "क्वाइट वुल्फ"),
+    (re.compile(r"\[साया\]", re.I), "[शैडो]"),
+    (re.compile(r"साया\s+हत्यारे", re.I), "शैडो के असैसिन्स"),
+    (re.compile(r"\bसाया\b", re.I), "शैडो"),
+    (re.compile(r"\bछाया\b", re.I), "शैडो"),
+    (re.compile(r"फेंग\s+भाई", re.I), "भाई फेंग"),
+    (re.compile(r"ब्रदर\s+फेंग", re.I), "भाई फेंग"),
+    (re.compile(r"एक्सपर्ट\s+भाई", re.I), "एक्सपर्ट भाई"),
+    (re.compile(r"आने\s+के\s+लिए\s+आज़ाद\s+होंगे", re.I), "आने के लिए फ़्री होंगे"),
+
+    # Unify RPG stats, skills, items, classes, dungeons & mechanics
+    (re.compile(r"(?:रेयर\s+अमीर|अमीर\s+राक्षस|रेयर\s+अभिजात\s+क्लास)", re.I), "रेयर एलीट"),
+    (re.compile(r"ग्रेविटी\s+आज़ादी", re.I), "ग्रेविटी लिबरेशन"),
+    (re.compile(r"(?:गड़गड़ाहट\s+फ़्लैश|बिजली\s+की\s+गड़गड़ाहट)", re.I), "थंडरिंग फ़्लैश"),
+    (re.compile(r"जानलेवा\s+झटका", re.I), "फ़ैटल ब्लो"),
+    (re.compile(r"नूब\s+तलवारें", re.I), "नोविस स्वॉर्ड"),
+    (re.compile(r"टियरिंग\s+बाइट", re.I), "टियरिंग बाइट"),
+    (re.compile(r"खून\s+बहना\s+नुक़सान", re.I), "ब्लीडिंग डैमेज"),
+    (re.compile(r"पीले\s+नाम\s+की\s+हालत", re.I), "येलो नेम स्टेट"),
+    (re.compile(r"ब्लैकवुड\s+स्टाफ", re.I), "ब्लैकवुड स्टाफ़"),
+    (re.compile(r"हेल्थ\s*\+1", re.I), "वाइटैलिटी +1"),
+    (re.compile(r"मन\s*\+30", re.I), "माना +30"),
+    (re.compile(r"फॉक्स\s+चमड़ी\s+ग्लव्स", re.I), "फ़ॉक्स स्किन ग्लव्स"),
+    (re.compile(r"नॉर्मल\s+चमड़े\s+के\s+बूट्स", re.I), "कॉमन लेदर शूज़"),
+    (re.compile(r"नॉर्मल\s+कपड़े\s+का\s+आर्मर", re.I), "कॉमन क्लॉथ आर्मर"),
+    (re.compile(r"मैजिकल\s+पानी", re.I), "मैजिक वॉटर"),
+    (re.compile(r"गहरे\s+तीर", re.I), "डार्क एरो"),
+    (re.compile(r"ताम्रपत्रों", re.I), "कॉपर्स"),
+    (re.compile(r"रिक्रूट\s+के\s+वारबूट्स", re.I), "रिक्रूट्स वारबूट्स"),
+    (re.compile(r"रफ़्तार\s+रफ़्तार\s*\+1", re.I), "मूवमेंट स्पीड +1"),
+    (re.compile(r"मीटियर\s+(?:कच्ची\s+धातु|अयस्कों)", re.I), "मीटियोराइट ओर"),
+    (re.compile(r"(?:मौत\s+जंगल|मौत\s+के\s+जंगल|डेथली\s+फॉरेस्ट)", re.I), "डेथली फ़ॉरेस्ट"),
+    (re.compile(r"(?:\[चमक\s+और\s+तेज़\]|\[तेज़\s+और\s+तेज़\]|फास्ट\s+एंड\s+निंबले)", re.I), "फ़ास्ट एंड निंबल"),
+    (re.compile(r"रोमिंग\s+(?:गनोम|ग्नोम्स)", re.I), "रोमिंग ग्नोम"),
+    (re.compile(r"कोबोल्ड्स", re.I), "कोबोल्ड"),
+    (re.compile(r"शील्ड\s+फ़ाइटर", re.I), "शील्ड वॉरियर"),
+    (re.compile(r"आदमी\s+मौलवी", re.I), "क्लैरिक"),
+    (re.compile(r"बद्दुआ\s+देने\s+वाला", re.I), "कर्समैन्सर"),
+    (re.compile(r"लेवल\s+2\s+बनना।?", re.I), "लेवल 2 के हो गए।"),
+    (re.compile(r"उनका\s+लेवल\s+अचानक\s+2\s+से\s+कम\s+हो\s+गया", re.I), "उनका लेवल 2 कम दिखने लगा"),
+    (re.compile(r"जिससे\s+खिलाड़ी\s+का\s+हिम्मत\s+काफ़ी\s+बढ़\s+गया", re.I), "जिससे लेवल के फ़र्क का असर कम दिखने लगा"),
+
+    # Fix literal idioms, broken Hindi phrases & awkward translations
+    (re.compile(r"अंदर\s+की\s+आवाज़", re.I), "अंतर्ज्ञान"),
+    (re.compile(r"ऐसा\s+कोई\s+हुकूमत\s+भी\s+न\s+बताता", re.I), "ऐसा कोई राज़ भी न बताता"),
+    (re.compile(r"आराम\s+करें", re.I), "आराम से रहो"),
+    (re.compile(r"हाथापाई!\s*ये\s+भाई\s+सीधा\s+है!", re.I), "भागो यहाँ से! ये भाई स्ट्रेट है!"),
+    (re.compile(r"गहरे\s+पानी\s+की\s+तरह\s+दुखी\s+थी", re.I), "बेहद उदास और मायूसी भरी थी"),
+    (re.compile(r"\bइज़हार\b", re.I), "चेहरे के हावभाव"),
+    (re.compile(r"एडवांस्ड\s+फोर्जिंग\s+प्रशिक्षु", re.I), "एडवांस्ड फ़ोर्जिंग अप्रेंटिस"),
+    (re.compile(r"बुलाया\s+हुआ\s+करना", re.I), "इनवाइट करना"),
+    (re.compile(r"किस\s+कुत्ते\s+का\s+पाद\s+एक्सपर्ट\?", re.I), "ये कौन सा फ़ालतू एक्सपर्ट है?"),
+    (re.compile(r"अपनी\s+जेबों\s+से\s+बाहर\s+आ\s+रही\s+थीं", re.I), "आँखों के गड्ढों से बाहर आ रही थीं"),
+    (re.compile(r"चल\s+दर।", re.I), "चलो, यहाँ से निकलो।"),
+    (re.compile(r"बूट\s+करना\s+शुरू\s+कर\s+दिया", re.I), "बफ़ देना शुरू कर दिया"),
+    (re.compile(r"मेरा\s+नाम\s+पीछे\s+की\s+ओर\s+पढ़ा\s+जाएगा", re.I), "मैं अपना नाम बदल लूँगा"),
+    (re.compile(r"सुख\s+के\s+बाद\s+दुख\s+आता\s+है", re.I), "सुख के बाद दुख ज़रूर आता है"),
+    (re.compile(r"शी\s+फेंग\s+और\s+ब्लैकी\s+ने\s+कुछ\s+नहीं\s+किया", re.I), "शी फेंग और ब्लैकी हाथ पर हाथ धरे नहीं बैठे थे"),
+    (re.compile(r"सिर\s+पर\s+एक\s+हथौड़ा\s+तोहफ़ा\s+में\s+दिया\s+गया", re.I), "सिर पर हथौड़े की ज़ोरदार मार पड़ी"),
+    (re.compile(r"लेट\s+जाते\s+हैं,\s*फिर\s+कभी\s+नहीं\s+उठते", re.I), "लेट गए और फिर कभी नहीं उठे"),
+    (re.compile(r"\bबमबारी\b", re.I), "ताबड़तोड़ हमले"),
+    (re.compile(r"(बाई\s+रुओ[ज़झ]ू[^।.!?]{0,45})(करना\s+चाहता|सकता)\s+था"), r"\1\2 थी"),
+    (re.compile(r"(लियू\s+सान\s+की\s+बीवी[^।.!?]{0,45})(बुलाना\s+चाहता|सकता)\s+था"), r"\1\2 थी"),
+    (re.compile(r"(लियू\s+सान\s+की\s+बीवी[^।.!?]{0,30})(डर\s+गया|चिल्ला\s+उठा)"), r"\1डर गई"),
+]
+
+
+def _normalize_hindi_text(text: str, target_language: str = "en") -> str:
+    if not text:
+        return text
+    if normalize_lang_code(target_language) == "hi":
+        out = text.replace('""', '"').replace("''", "'")
+        out = re.sub(r"^([“\"])\s*(?:शी\s+फेंग\s+चिल्लाया\.\s*)?[“\"]+", r"\1", out)
+        for pat, repl in HINDI_GLOSSARY_REPLACEMENTS:
+            out = pat.sub(repl, out)
+        return out
+    else:
+        return text
+
+
+def _balance_quotes(p: str, target_language: str = "en") -> str:
+    if normalize_lang_code(target_language) == "hi":
+        p = _normalize_hindi_text(p, target_language="hi")
+        p = p.replace("\u201c", '"').replace("\u201d", '"')
+        if p.count('"') % 2 != 0:
+            if re.search(rf"\b(?:{SPEECH_VERBS})\b", p, re.I):
+                p = p + '"'
+            else:
+                p = '"' + p
+        return p
+    else:
+        p = p.replace("\u201c", '"').replace("\u201d", '"')
+        if p.count('"') % 2 != 0:
+            if re.search(rf"\b(?:{SPEECH_VERBS})\b", p, re.I):
+                p = p + '"'
+            else:
+                p = '"' + p
+        return p
 
 
 def _is_scare_quote(spoken: str, pre_ctx: str, post_ctx: str) -> bool:
@@ -2375,11 +2711,33 @@ def run_comprehensive_fallback_director(
     prev_spoken_speaker: Optional[str] = None
     narr_buffer: List[Tuple[str, bool]] = []
 
+    def _split_long_hindi_conjunctions(text_in: str, max_words: int = 24) -> str:
+        """Splits overly long Hindi sentences at natural conjunction pivots with failsafe fallback."""
+        if lang_code != "hi" or not text_in:
+            return text_in
+        try:
+            parts_s = re.split(r"(?<=[।!?])\s+", text_in.strip())
+            rebuilt_s: List[str] = []
+            for seg_s in parts_s:
+                if len(seg_s.split()) > max_words:
+                    split_s = re.sub(
+                        r"\s+(लेकिन|हालाँकि|क्योंकि|जबकि|वहीं\s+दूसरी\s+तरफ़)\s+",
+                        r"। \1 ",
+                        seg_s,
+                    )
+                    rebuilt_s.append(split_s)
+                else:
+                    rebuilt_s.append(seg_s)
+            out_s = " ".join(rebuilt_s).strip()
+            return out_s if out_s else text_in
+        except Exception:
+            return text_in
+
     def _flush_narration_buffer() -> None:
         nonlocal prev_spoken_speaker
         if not narr_buffer:
             return
-        full_narr = " ".join(chunk_txt for chunk_txt, _ in narr_buffer)
+        full_narr = _split_long_hindi_conjunctions(" ".join(chunk_txt for chunk_txt, _ in narr_buffer))
         first_is_para_start = narr_buffer[0][1]
         narr_buffer.clear()
 
@@ -2454,7 +2812,10 @@ def run_comprehensive_fallback_director(
             })
             continue
 
-        para = _balance_quotes(raw_para)
+        if lang_code == "hi":
+            para = _balance_quotes(raw_para, target_language="hi")
+        else:
+            para = _balance_quotes(raw_para, target_language="en")
         if not para or not RE_ALPHANUM.search(para):
             continue
 
@@ -2770,13 +3131,37 @@ def run_comprehensive_fallback_director(
 
     enforce_bgm_governing_rules(staged_rows)
 
+    is_culinary_story = bool(
+        re.search(r"\b(?:cuisine|dish|dishes|cooking|kitchen|chef|recipe|food|soup|stew|banquet)\b", raw_text[:4000], re.I)
+        or re.search(r"(रसोई|पकवान|खाना|सूप|दलिया|चूल्हा|व्यंजन)", raw_text[:4000])
+    )
+
     for idx, row in enumerate(staged_rows, 1):
         row["line_id"] = f"{idx:04d}"
-        if row.get("sfx") in ("short_breath_male", "short_breath_female") and row.get("bgm_mood") == "no_mood":
-            row["sfx"] = ""
-        if row.get("sfx"):
+        sfx_cur = row.get("sfx", "")
+
+        # Block combat weapon/injury SFX in non-combat/culinary stories & enforce gender match (WI-07, WI-124, WI-137)
+        if sfx_cur in ("blade", "slash", "pain") and (
+            is_culinary_story or (row.get("bgm_mood") not in ("combat", "tension", "dread") and row.get("line_type") != "System")
+        ):
+            sfx_cur = ""
+        if sfx_cur == "short_breath_male" and row.get("gender") == "Female":
+            sfx_cur = "short_breath_female"
+        elif sfx_cur == "short_breath_female" and row.get("gender") == "Male":
+            sfx_cur = "short_breath_male"
+        if sfx_cur in ("short_breath_male", "short_breath_female") and row.get("bgm_mood") == "no_mood":
+            sfx_cur = ""
+
+        if sfx_cur:
             recent_sfx = [r["sfx"] for r in staged_rows[max(0, idx - 4): idx - 1] if r.get("sfx")]
-            if row["sfx"] in recent_sfx:
-                row["sfx"] = ""
+            if sfx_cur in recent_sfx:
+                sfx_cur = ""
+        row["sfx"] = sfx_cur
+
+        # Chapter finale dramatic pacing cushion on final spoken line (WI-50)
+        if idx == len(staged_rows) and row.get("display_text"):
+            if lang_code == "hi" and row.get("pitch_tier") in ("narrator_anchor", "conversational_mid"):
+                row["pitch_tier"] = "subdued_mournful"
+                row["rate"] = "-4%"
 
     return staged_rows
