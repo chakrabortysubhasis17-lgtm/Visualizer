@@ -12,6 +12,12 @@ from language_voices import get_language_profile, normalize_lang_code
 from text_director_utils import translate_text_google
 from fallback_director_utils import refine_text_grammar_and_punctuation
 
+try:
+    from bengali_phonetic_normalizer import normalize_bengali_phonetics
+except ImportError:
+    def normalize_bengali_phonetics(text: str) -> str:
+        return text
+
 import httpx
 
 # =====================================================================
@@ -404,7 +410,8 @@ def get_channel_intro_segments(
         if intro_inputs:
             for idx_i, rd in intro_inputs:
                 try:
-                    protected_rd = re.sub(r"\bBeing\s+a\s+Bong\b", "BEING_A_BONG_BRAND", rd, flags=re.I)
+                    has_brand = bool(re.search(r"\bBeing\s+a\s+Bong\b", rd, flags=re.I))
+                    protected_rd = re.sub(r"\bBeing\s+a\s+Bong\b", "ChannelXBrand", rd, flags=re.I)
                     tr_val = translate_text_google(
                         protected_rd,
                         target_lang=lang_code,
@@ -412,11 +419,16 @@ def get_channel_intro_segments(
                         max_chunk_chars=4600,
                     )
                     tr_val = re.sub(
-                        r"\b(?:being[\s_]+a[\s_]+bong[\s_]+brand|बीइंग[\s_]+अ[\s_]+बॉन्ग[\s_]+ब्रांड)\b",
+                        r"(?:channel\s*x\s*brand|চ্যানেল\s*এক্স\s*ব্র্যান্ড|चैनल\s*एक्स\s*ब्रांड)",
                         "Being a Bong",
                         tr_val,
                         flags=re.I,
                     )
+                    if has_brand and "Being a Bong" not in tr_val:
+                        if "ওয়েলকাম" in tr_val or "স্বাগত" in tr_val:
+                            tr_val = "Being a Bong-এ " + tr_val.lstrip("এ- ")
+                        else:
+                            tr_val = re.sub(r"পৃষ্ঠা|পেজ", "Being a Bong পেজ", tr_val, count=1)
                     if tr_val and tr_val.strip():
                         intro_tr_map[str(idx_i)] = tr_val.strip()
                 except Exception as _intro_tr_err:
@@ -446,11 +458,13 @@ def get_channel_intro_segments(
                     tr_line, line_type=ltype, target_language=lang_code
                 )
 
-                if lang_code == "hi":
+                if lang_code in ("hi", "bn"):
                     if tr_line and not re.search(r'[.!?…।][\]"\']?$', tr_line):
                         tr_line += "।"
+                    tr_line = tr_line.replace("\u09F7", "।")
                     tts_intro = re.sub(r"[\[\]*]", "", tr_line)
-                    tts_intro = re.sub(r"\bBeing\s+a\s+Bong\b", "बीइंग अ बॉन्ग", tts_intro, flags=re.I)
+                    brand_phonetic = "বিয়িং আ বং" if lang_code == "bn" else "बीइंग अ बॉन्ग"
+                    tts_intro = re.sub(r"\bBeing\s+a\s+Bong\b", brand_phonetic, tts_intro, flags=re.I)
                     tts_intro = re.sub(r"[\u2014\u2013]|-{2,}|\.{2,}|…", ", ", tts_intro)
                     tts_intro = re.sub(r"\s+-\s+", ", ", tts_intro)
                     tts_intro = re.sub(r",\s*,+", ",", tts_intro)
@@ -1015,6 +1029,43 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                     ]
                     for g_pat, g_rep in glossary:
                         s_out = re.sub(g_pat, g_rep, s_out, flags=re.I)
+                elif target_lang == "bn":
+                    # Disambiguate English homographs & idioms in pure English BEFORE Google Translate
+                    s_out = re.sub(r"\baxes\b", "war axes", s_out, flags=re.I)
+                    s_out = re.sub(r"\bDao-Seeking\s+Sect\b", "Tao-Seeking Sect", s_out, flags=re.I)
+                    s_out = re.sub(r"\bwho\s+let\s+him\s+cultivate\b", "Who Let Him Practice Cultivation", s_out, flags=re.I)
+                    s_out = re.sub(r"\bQi\s+Training\b", "Ki Training", s_out, flags=re.I)
+                    s_out = re.sub(r"\bSword\s+Qi\b", "Sword Ki", s_out, flags=re.I)
+                    s_out = re.sub(r"\bright\s+on\s+the\s+money\b", "completely accurate", s_out, flags=re.I)
+                    s_out = re.sub(r"\bover\s+the\s+moon\b", "ecstatic", s_out, flags=re.I)
+                    s_out = re.sub(r"\bon\s+the\s+same\s+page\b", "in complete agreement", s_out, flags=re.I)
+                    s_out = re.sub(r"\bparted\s+(?:his|her)\s+lips\b", "opened his mouth", s_out, flags=re.I)
+                    s_out = re.sub(r"\bshot\s+up\s+to\b", "rose rapidly to", s_out, flags=re.I)
+                    s_out = re.sub(r"\bno\s+nails\b", "no iron nails", s_out, flags=re.I)
+                    s_out = re.sub(r"\bwithout\s+nails\b", "without iron nails", s_out, flags=re.I)
+                    s_out = re.sub(r"\bframe-ups\b", "false accusations", s_out, flags=re.I)
+                    s_out = re.sub(r"\bHow\s+refined\s+of\s+you\b", "How stylish of you", s_out, flags=re.I)
+                    s_out = re.sub(r"\bgingerly\b", "carefully", s_out, flags=re.I)
+                    s_out = re.sub(r"\bsoil\s+the\s+interior\b", "dirty the inside", s_out, flags=re.I)
+                    s_out = re.sub(r"\bhoisted\s+himself\s+into\s+the\s+refuge\s+of\b", "climbed into", s_out, flags=re.I)
+                    s_out = re.sub(r"\boverly\s+abysmal\b", "extremely poor", s_out, flags=re.I)
+                    s_out = re.sub(r"\bkindred\s+spirit\b", "soulmate friend", s_out, flags=re.I)
+                    s_out = re.sub(r"\bold\s+fogies\b", "old masters", s_out, flags=re.I)
+                    s_out = re.sub(r"\bpupils\s+constricted\b", "eyes narrowed in shock", s_out, flags=re.I)
+                    s_out = re.sub(r"\bcuss\s+under\s+their\s+breaths\b", "curse quietly", s_out, flags=re.I)
+                    s_out = re.sub(r"\bcrisp\s+scent\b", "earthy scent", s_out, flags=re.I)
+                    s_out = re.sub(r"\bconstitution\b", "physique", s_out, flags=re.I)
+                    s_out = re.sub(r"\baberrant\s+breed\b", "rare mutated breed", s_out, flags=re.I)
+                    s_out = re.sub(r"\bcouldn't\s+afford\s+it\b", "had no money to buy it", s_out, flags=re.I)
+                    s_out = re.sub(r"\bscrape\s+by\b", "survive with difficulty", s_out, flags=re.I)
+                    s_out = re.sub(r"\bunkempt\s+Daoist\s+priest\s+scammers\b", "scruffy fake Daoist priests", s_out, flags=re.I)
+                    s_out = re.sub(r"\bNo\s+one\s+left\b", "Nobody walked away", s_out, flags=re.I)
+                    s_out = re.sub(r"\bburly\s+man\b", "muscular man", s_out, flags=re.I)
+                    s_out = re.sub(r"\bnovice\s+monk\b", "beginner monk", s_out, flags=re.I)
+                    s_out = re.sub(r"\bstudied\s+the\s+little\s+novice\s+monk\b", "watched the little beginner monk", s_out, flags=re.I)
+                    s_out = re.sub(r"\btwenty-ninth\b", "29th", s_out, flags=re.I)
+                    s_out = re.sub(r"\bbefore\s+long\b", "soon", s_out, flags=re.I)
+                    s_out = re.sub(r"\bget\s+the\s+hang\s+of\s+it\b", "understand the pattern", s_out, flags=re.I)
                 return s_out
 
             all_items_orig = [title] + unique_texts
@@ -1049,12 +1100,14 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                     max_chunk_chars=4800,
                     genre_hint=genre_hint,
                 )
-                matches = list(re.finditer(r"〔\s*0*(\d+)\s*〕", joined_tr))
+                matches = list(re.finditer(r"(?:〔\s*0*(\d+)\s*〕|(?:^|(?<=\s))0(\d{3})(?=\s))", joined_tr))
                 for m_idx, m in enumerate(matches):
-                    item_id = int(m.group(1))
+                    raw_num = m.group(1) if m.group(1) is not None else m.group(2)
+                    item_id = int(raw_num)
                     start_pos = m.end()
                     end_pos = matches[m_idx + 1].start() if (m_idx + 1) < len(matches) else len(joined_tr)
                     seg_tr = re.sub(r"〔\s*\d+\s*〕", "", joined_tr[start_pos:end_pos]).strip()
+                    seg_tr = re.sub(r"(?:^|(?<=\s))0\d{3}(?=\s|[।.!?]|$)", "", seg_tr).strip()
                     seg_tr = re.sub(r"^@\s*(?:SEG\d*\s*)?", "", seg_tr, flags=re.I).strip()
                     if seg_tr:
                         indexed_results[item_id] = seg_tr
@@ -1064,7 +1117,7 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                     return False
                 if cand_txt.strip() == src_txt.strip():
                     return True
-                if target_lang == "hi":
+                if target_lang in ("hi", "bn"):
                     letters = [ch for ch in cand_txt if ch.isalpha()]
                     if len(letters) >= 12:
                         latin_cnt = sum(1 for ch in letters if "a" <= ch.lower() <= "z")
@@ -1160,6 +1213,30 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                         tts_hi = re.sub(r",\s*,+", ",", tts_hi)
                         r["tts_text"] = re.sub(r"\s{2,}", " ", tts_hi).strip()
                         r["text"] = tr_line
+                    elif target_lang == "bn":
+                        from text_director_utils import apply_local_bengali_style
+                        tr_line = apply_local_bengali_style(tr_line, genre_hint=genre_hint)
+                        tr_line = tr_line.replace("\u09F7", "।")
+                        tr_line = re.sub(r"\*([^*]{1,30})\*", r"\1", tr_line)
+                        tr_line = re.sub(r"।\s*\.+", "।", tr_line)
+                        tr_line = re.sub(r",\s*([।.!?…])", r"\1", tr_line)
+                        if ltype == "Narration" and tr_line.endswith(("...", "…")) and r.get("pitch_tier") in (
+                            "narrator_anchor", "neutral_statement", "conversational_mid"
+                        ):
+                            tr_line = tr_line.rstrip(".…").strip() + "।"
+                        elif tr_line and not re.search(r'[.!?…।][\]\)"\']?$', tr_line):
+                            tr_line += "।"
+
+                        r["display_text"] = tr_line
+                        tts_bn = normalize_bengali_phonetics(tr_line)
+                        tts_bn = re.sub(r"[\[\]*]", "", tts_bn)
+                        tts_bn = re.sub(r"[\u2014\u2013]|-{2,}", ", ", tts_bn)
+                        tts_bn = re.sub(r"\s+-\s+", ", ", tts_bn)
+                        tts_bn = re.sub(r"\.{2,}|…", ", ", tts_bn)
+                        tts_bn = re.sub(r",\s*([।.!?…])", r"\1", tts_bn)
+                        tts_bn = re.sub(r",\s*,+", ",", tts_bn)
+                        r["tts_text"] = re.sub(r"\s{2,}", " ", tts_bn).strip()
+                        r["text"] = tr_line
                     else:
                         tr_line = re.sub(r",\s*([.!?…])", r"\1", tr_line)
                         if tr_line and not re.search(r'[.!?…][\]"\']?$', tr_line):
@@ -1168,13 +1245,13 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                         r["tts_text"] = re.sub(r",\s*([.!?…])", r"\1", re.sub(r"[\[\]]", "", tr_line)).strip()
                         r["text"] = tr_line
 
-                if target_lang == "hi":
+                if target_lang in ("hi", "bn"):
                     if r.get("pause_duration", 0.0) > 0.38:
                         r["pause_duration"] = 0.38
                     if r.get("sfx") in ("short_breath_male", "short_breath_female", "rustle"):
                         r["sfx"] = ""
 
-            if target_lang == "hi":
+            if target_lang in ("hi", "bn"):
                 rows = _merge_hindi_breath_groups(rows, max_chars=480)
 
             sync_new_characters_to_staging(
@@ -1484,7 +1561,7 @@ async def run_audiobook_pipeline(config: dict) -> dict:
                 "description": f"{config.get('desc_header', '')}{chr(10).join(timestamps)}{config.get('desc_footer', '')}",
                 "tags": config.get("tags", []),
                 "categoryId": "24",
-                "defaultLanguage": "hi-IN" if target_lang == "hi" else "en-US"
+                "defaultLanguage": "hi-IN" if target_lang == "hi" else ("bn-IN" if target_lang == "bn" else "en-US")
             },
             "status": {
                 "privacyStatus": config.get("privacy_status", "unlisted"),

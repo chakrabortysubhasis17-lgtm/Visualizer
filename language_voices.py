@@ -487,8 +487,8 @@ LANGUAGE_PROFILES: Dict[str, Dict[str, Any]] = {
         "lang_name": "Bengali",
         "narrator_voice": "bn-IN-BashkarNeural",
         "system_voice": "bn-IN-TanishaaNeural",
-        "male_voices": HINDI_MALE_VOICES,
-        "female_voices": HINDI_FEMALE_VOICES,
+        "male_voices": ["bn-IN-BashkarNeural", "bn-BD-PradeepNeural", "en-IN-PrabhatNeural"],
+        "female_voices": ["bn-IN-TanishaaNeural", "bn-BD-NabanitaNeural", "en-IN-NeerjaNeural", "en-IN-NeerjaExpressiveNeural"],
         "pitch_profiles": HINDI_PITCH_PROFILES,
         "mood_pitch_deltas": HINDI_MOOD_PITCH_DELTAS,
         "mood_rate_deltas": HINDI_MOOD_RATE_DELTAS,
@@ -565,6 +565,12 @@ def get_language_profile(
 ) -> Dict[str, Any]:
     """Resolves narrator, system, and actor voice variables for the requested language."""
     code = normalize_lang_code(lang)
+    if code == "bn":
+        try:
+            from language_voices_bn import get_bengali_language_profile
+            return get_bengali_language_profile(narrator_voice=narrator_voice, system_voice=system_voice)
+        except Exception:
+            pass
     profile = dict(LANGUAGE_PROFILES.get(code, LANGUAGE_PROFILES["en"]))
 
     if narrator_voice and str(narrator_voice).strip():

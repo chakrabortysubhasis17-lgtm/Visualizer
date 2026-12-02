@@ -169,13 +169,15 @@ def resolve_dynamic_voice_pitch(
     line_id: str = "",
 ) -> str:
     voice_key = str(voice_name).strip()
-    lang_code = (
-        "hi"
-        if voice_key.lower().startswith(("hi-", "bn-", "en-in-", "gu-", "kn-", "mr-", "ta-", "te-"))
-        else "en"
-    )
-    if lang_code == "hi":
-        lang_cfg = get_language_profile("hi")
+    _vk_low = voice_key.lower()
+    if _vk_low.startswith("bn-"):
+        lang_code = "bn"
+    elif _vk_low.startswith(("hi-", "en-in-", "gu-", "kn-", "mr-", "ta-", "te-")):
+        lang_code = "hi"
+    else:
+        lang_code = "en"
+    if lang_code in ("hi", "bn"):
+        lang_cfg = get_language_profile(lang_code)
         profile = (
             lang_cfg.get("pitch_profiles", {}).get(voice_key)
             or VOICE_PITCH_PROFILES.get(voice_key, VOICE_PITCH_PROFILES["default"])
@@ -195,7 +197,7 @@ def resolve_dynamic_voice_pitch(
 
     # 2. BGM Mood Pitch Delta
     mood = normalize_bgm_mood(bgm_mood)
-    if lang_code == "hi":
+    if lang_code in ("hi", "bn"):
         mood_profiles = (
             lang_cfg.get("mood_pitch_deltas", {}).get(voice_key)
             or BGM_MOOD_PITCH_DELTAS_BY_VOICE.get(voice_key, BGM_MOOD_PITCH_DELTAS_BY_VOICE["default"])
@@ -210,17 +212,19 @@ def resolve_dynamic_voice_pitch(
     # 4. Speaker Identity Offset (lift youthful Indian male leads slightly so Prabhat doesn't sound overly bass-heavy)
     is_narrator = "christopher" in voice_key.lower() or speaker.strip().lower() == "narrator"
     speaker_hz = 0.0 if is_narrator else calculate_speaker_pitch_offset(speaker)
-    if lang_code == "hi" and "prabhat" in voice_key.lower():
+    if lang_code in ("hi", "bn") and "prabhat" in voice_key.lower():
         speaker_hz += 1.4
 
     # Composite Combined Pitch
     pitch_drift = get_sub_perceptual_jitter(line_id, "pitch", -0.5, 0.5) if line_id else 0.0
     total_hz = base_hz + mood_hz + velocity_hz + speaker_hz + pitch_drift
 
-    if lang_code == "hi":
+    if lang_code in ("hi", "bn"):
         try:
-            is_actor_voice = (not is_narrator) and ("swara" not in voice_key.lower()) and ("aarohi" not in voice_key.lower()) and ("neerja" not in voice_key.lower())
-            if is_actor_voice and "madhur" in voice_key.lower() and abs(total_hz - (-1.0)) < 1.2:
+            is_actor_voice = (not is_narrator) and not any(
+                f_tok in voice_key.lower() for f_tok in ("swara", "aarohi", "neerja", "tanishaa", "nabanita")
+            )
+            if is_actor_voice and any(m_tok in voice_key.lower() for m_tok in ("madhur", "bashkar")) and abs(total_hz - (-1.0)) < 1.2:
                 total_hz += 2.2
             clamped_hz = max(-5.5, min(5.5, total_hz))
         except Exception:
@@ -259,13 +263,15 @@ def calculate_dynamic_rate(base_rate_str: str, bgm_mood_str: str, voice_name: st
         return base_rate_str
 
     voice_key = voice_name.strip()
-    lang_code = (
-        "hi"
-        if voice_key.lower().startswith(("hi-", "bn-", "en-in-", "gu-", "kn-", "mr-", "ta-", "te-"))
-        else "en"
-    )
-    if lang_code == "hi":
-        lang_cfg = get_language_profile("hi")
+    _vk_low = voice_key.lower()
+    if _vk_low.startswith("bn-"):
+        lang_code = "bn"
+    elif _vk_low.startswith(("hi-", "en-in-", "gu-", "kn-", "mr-", "ta-", "te-")):
+        lang_code = "hi"
+    else:
+        lang_code = "en"
+    if lang_code in ("hi", "bn"):
+        lang_cfg = get_language_profile(lang_code)
         profile = (
             lang_cfg.get("mood_rate_deltas", {}).get(voice_key)
             or BGM_MOOD_RATE_DELTAS_BY_VOICE.get(voice_key, BGM_MOOD_RATE_DELTAS_BY_VOICE["default"])
@@ -1326,7 +1332,7 @@ async def synthesize_line_record(
     elif _tier_rate_key in ("intimate_whisper", "subdued_mournful", "grave_somber", "thoughtful_drawl", "abyssal_floor"):
         _tier_rate_delta = -5
 
-    if lang_code == "hi":
+    if lang_code in ("hi", "bn"):
         if is_system:
             _hi_offset = 0
         elif is_narration:
@@ -1346,27 +1352,41 @@ async def synthesize_line_record(
         try:
             s_clean = sent_txt.strip()
             tail_stripped = s_clean.rstrip('"\'”’)] ')
+            # Shocked / rhetorical question-exclamation sequences ("?!", "!?", "??!", "!?!")
+            if re.search(r'(?:\?!|!\?|\?\?+|!!+)', tail_stripped):
+                if "?" in tail_stripped[-4:] and "!" in tail_stripped[-4:]:
+                    qe_hz = max(-2, min(6, max(_base_hz_int + 4, 4)))
+                    qe_rate = max(-10, min(14, _base_rate_int + 1))
+                    return f"{qe_hz:+d}Hz", f"{qe_rate:+d}%", 0.32
+                if tail_stripped.endswith("??"):
+                    qq_hz = max(-2, min(6, max(_base_hz_int + 4, 3)))
+                    qq_rate = max(-12, min(12, _base_rate_int - 4))
+                    return f"{qq_hz:+d}Hz", f"{qq_rate:+d}%", 0.28
+                if tail_stripped.endswith("!!"):
+                    ee_hz = max(-2, min(6, max(_base_hz_int + 4, 4)))
+                    ee_rate = max(-10, min(14, _base_rate_int + 2))
+                    return f"{ee_hz:+d}Hz", f"{ee_rate:+d}%", 0.32
             if tail_stripped.endswith("?"):
-                # Whole-clause inquisitive contour (+2 to +3Hz, -3% rate) so questions don't snap at the end
-                q_hz = max(-3, min(4, max(_base_hz_int + 2, 2)))
-                q_rate = max(-10, min(12, _base_rate_int - 3))
+                # Whole-clause inquisitive contour (+3 to +4Hz, -3% rate) so questions rise naturally
+                q_hz = max(-2, min(5, max(_base_hz_int + 3, 3)))
+                q_rate = max(-12, min(12, _base_rate_int - 3))
                 return f"{q_hz:+d}Hz", f"{q_rate:+d}%", 0.26
             if tail_stripped.endswith("!"):
-                # Controlled exclamation delivery with punch and breath spacing (avoids "train" rush)
-                exc_boost = 3 if tail_stripped.endswith("!!") else 2
-                e_hz = max(-3, min(4, max(_base_hz_int + exc_boost, 2)))
-                e_rate = max(-10, min(12, _base_rate_int - 3))
-                return f"{e_hz:+d}Hz", f"{e_rate:+d}%", 0.30
+                # Exclamatory delivery with clear pitch lift (+3Hz) and punchy pacing
+                e_hz = max(-2, min(5, max(_base_hz_int + 3, 3)))
+                e_rate = max(-10, min(14, _base_rate_int + 1))
+                return f"{e_hz:+d}Hz", f"{e_rate:+d}%", 0.28
             return f"{_base_hz_int:+d}Hz", f"{_base_rate_int:+d}%", 0.18
         except Exception:
             return f"{_base_hz_int:+d}Hz", f"{_base_rate_int:+d}%", 0.18
 
     # Build per-phrase specs: (phrase_text, phrase_pitch, phrase_rate, post_gap_sec)
     phrase_specs: List[Tuple[str, str, str, float]] = []
-    if lang_code == "hi" and not is_system:
+    if lang_code in ("hi", "bn") and not is_system:
+        # Split cleanly after full terminal sequences (including '?!', '!?', '!!', '??', '।')
         raw_hi_sents = [
             s.strip()
-            for s in re.split(r'(?<=[।!?])\s+', text)
+            for s in re.split(r'(?<=[।!?])(?![।!?])\s*', text)
             if s and RE_ALPHANUM.search(s)
         ]
         if not raw_hi_sents:
@@ -1489,7 +1509,7 @@ async def synthesize_line_record(
                 is_dialogue = (_lt_clean == "dialogue")
 
                 # Trim trailing silence ONLY on Hindi Dialogue so Narration retains natural breath falloff (WI-68, WI-69)
-                if lang_code == "hi":
+                if lang_code in ("hi", "bn"):
                     if is_dialogue:
                         hi_gap = round(get_sub_perceptual_jitter(line_id, "turn_gap", 0.12, 0.16), 3) if line_id else 0.14
                         turn_trim = (
@@ -1501,7 +1521,7 @@ async def synthesize_line_record(
                         turn_trim = f",afade=t=in:st=0:d=0.012,areverse,afade=t=in:st=0:d=0.025,areverse,apad=pad_dur={narr_gap:.3f}"
 
                     _is_female_hi = str(row.get("gender", "")).strip().title() == "Female" or any(
-                        tok in voice.lower() for tok in ("swara", "aarohi", "neerja")
+                        tok in voice.lower() for tok in ("swara", "aarohi", "neerja", "tanishaa", "nabanita")
                     )
                     hi_deess = "equalizer=f=6500:t=q:w=2.0:g=-2.5," if _is_female_hi else ""
 
@@ -2897,7 +2917,8 @@ def assemble_multi_image_video(
         "-i", final_audio_path,
     ]
 
-    iso_lang = "hin" if str(primary_lang).lower().startswith("hi") else "eng"
+    _pl_low = str(primary_lang).lower()
+    iso_lang = "hin" if _pl_low.startswith("hi") else ("ben" if _pl_low.startswith("bn") else "eng")
     valid_subs: Dict[str, str] = {}
     primary_srt_file: Optional[str] = None
     if isinstance(subtitles_srt_path, str) and os.path.exists(subtitles_srt_path) and os.path.getsize(subtitles_srt_path) > 50:

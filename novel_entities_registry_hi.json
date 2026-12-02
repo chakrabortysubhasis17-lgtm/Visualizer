@@ -994,5 +994,597 @@
       }
     },
     "vocatives": {}
+  },
+  "who-let-him-cultivate-wx": {
+    "characters": {
+      "narrator": {
+        "display_name": "Narrator",
+        "gender": "Neutral",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "narrator",
+          "exposition",
+          "description"
+        ]
+      },
+      "mc": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "+6%",
+        "aliases": [
+          "host",
+          "mc",
+          "boss"
+        ]
+      },
+      "system": {
+        "display_name": "System",
+        "gender": "Female",
+        "line_type": "System",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "system",
+          "prompt",
+          "ding"
+        ]
+      },
+      "mob": {
+        "display_name": "Crowd",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+2Hz",
+        "rate": "+8%",
+        "aliases": [
+          "crowd",
+          "people",
+          "mob"
+        ]
+      },
+      "yang": {
+        "display_name": "Yang",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "yang"
+        ]
+      },
+      "man": {
+        "display_name": "Man",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "man"
+        ]
+      },
+      "meng": {
+        "display_name": "Meng",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "meng"
+        ]
+      },
+      "devour system": {
+        "display_name": "Devour System",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "devour system"
+        ]
+      },
+      "jin": {
+        "display_name": "Jin",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "jin"
+        ]
+      },
+      "yun zhi": {
+        "display_name": "Yun Zhi",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "yun zhi"
+        ]
+      },
+      "female lead": {
+        "display_name": "Female Lead",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "female lead"
+        ]
+      },
+      "physician": {
+        "display_name": "Physician",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "physician"
+        ]
+      },
+      "dai": {
+        "display_name": "Dai",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "dai"
+        ]
+      },
+      "river spirit": {
+        "display_name": "River Spirit",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "river spirit"
+        ]
+      },
+      "protagonist": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "protagonist"
+        ]
+      },
+      "mountain": {
+        "display_name": "Mountain",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "mountain"
+        ]
+      },
+      "disciples": {
+        "display_name": "Disciples",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "disciples"
+        ]
+      },
+      "rose": {
+        "display_name": "Rose",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "rose"
+        ]
+      },
+      "elders": {
+        "display_name": "Elders",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "elders"
+        ]
+      },
+      "disciple": {
+        "display_name": "Disciple",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "disciple"
+        ]
+      },
+      "zhou": {
+        "display_name": "Zhou",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "zhou"
+        ]
+      },
+      "inn system": {
+        "display_name": "Inn System",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "inn system"
+        ]
+      },
+      "apart": {
+        "display_name": "Apart",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "apart"
+        ]
+      },
+      "female": {
+        "display_name": "Female",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "female"
+        ]
+      }
+    },
+    "vocatives": {}
+  },
+  "awakening-to-sss-level-original-sin-his-ex-girlfriend-regretted-it": {
+    "characters": {
+      "narrator": {
+        "display_name": "Narrator",
+        "gender": "Neutral",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "narrator",
+          "exposition",
+          "description"
+        ]
+      },
+      "mc": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "+6%",
+        "aliases": [
+          "host",
+          "mc",
+          "boss"
+        ]
+      },
+      "system": {
+        "display_name": "System",
+        "gender": "Female",
+        "line_type": "System",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "system",
+          "prompt",
+          "ding"
+        ]
+      },
+      "mob": {
+        "display_name": "Crowd",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+2Hz",
+        "rate": "+8%",
+        "aliases": [
+          "crowd",
+          "people",
+          "mob"
+        ]
+      },
+      "devour system": {
+        "display_name": "Devour System",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "-2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "devour system"
+        ]
+      },
+      "female lead": {
+        "display_name": "Female Lead",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+2Hz",
+        "rate": "-4%",
+        "aliases": [
+          "female lead"
+        ]
+      },
+      "lin": {
+        "display_name": "Lin",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "lin"
+        ]
+      },
+      "ron": {
+        "display_name": "Ron",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "ron"
+        ]
+      },
+      "wan er": {
+        "display_name": "Wan Er",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-SwaraNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "wan er"
+        ]
+      },
+      "academy instructor": {
+        "display_name": "Academy Instructor",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "-6Hz",
+        "rate": "-4%",
+        "aliases": [
+          "academy instructor"
+        ]
+      },
+      "kaneki": {
+        "display_name": "Kaneki",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "kaneki"
+        ]
+      },
+      "teacher": {
+        "display_name": "Teacher",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "-5Hz",
+        "rate": "-4%",
+        "aliases": [
+          "teacher"
+        ]
+      },
+      "seven": {
+        "display_name": "Seven",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "seven"
+        ]
+      },
+      "zhou": {
+        "display_name": "Zhou",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "zhou"
+        ]
+      },
+      "man": {
+        "display_name": "Man",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "man"
+        ]
+      },
+      "sky": {
+        "display_name": "Sky",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "sky"
+        ]
+      },
+      "zihan": {
+        "display_name": "Zihan",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "zihan"
+        ]
+      },
+      "owner": {
+        "display_name": "Owner",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "owner"
+        ]
+      },
+      "ember": {
+        "display_name": "Ember",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "mr-IN-AarohiNeural",
+        "pitch": "-8Hz",
+        "rate": "-4%",
+        "aliases": [
+          "ember"
+        ]
+      },
+      "uncle": {
+        "display_name": "Uncle",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "uncle"
+        ]
+      },
+      "protagonist": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "protagonist"
+        ]
+      },
+      "elder": {
+        "display_name": "Elder",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "elder"
+        ]
+      },
+      "ian": {
+        "display_name": "Ian",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "hi-IN-MadhurNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "ian"
+        ]
+      },
+      "yuan": {
+        "display_name": "Yuan",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "yuan"
+        ]
+      }
+    },
+    "vocatives": {}
   }
 }

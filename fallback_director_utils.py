@@ -131,6 +131,12 @@ except ImportError:
         return text
 
 try:
+    from bengali_phonetic_normalizer import normalize_bengali_phonetics
+except ImportError:
+    def normalize_bengali_phonetics(text: str) -> str:
+        return text
+
+try:
     from registry_utils import FALLBACK_BASE_CHARACTERS
 except ImportError:
     FALLBACK_BASE_CHARACTERS = {
@@ -575,6 +581,9 @@ ONOMATOPOEIA_MAP = {
     "chime": "chime",
     "pop": "impact",
     "poof": "whoosh",
+    "rip": "slash",
+    "pu": "slash",
+    "hum": "hum",
     "hiss": "steam_engine",
     "zap": "impact",
     "zzz": "impact",
@@ -681,6 +690,8 @@ PHONETIC_REGEX_FALLBACK_MAP: List[Tuple[re.Pattern, Any]] = [
     (re.compile(r"\s*==\s*"), " equals "),
     (re.compile(r"\s*\|\s*"), ". "),
     # Time Stamps & Slash Word Compounds
+    (re.compile(r"\s*-->\s*"), " to "),
+    (re.compile(r"\(\+\)"), " Plus"),
     (re.compile(r"\b(\d{1,2})\.(\d{2})\s*(AM|PM)\b", re.I), r"\1:\2 \3"),
     (re.compile(r"\b([a-zA-Z]{2,})/([a-zA-Z]{2,})\b"), r"\1 and \2"),
     (re.compile(r"\bNO\.\s*YOU\.\s*DON'?T!+", re.I), "No, you don't!"),
@@ -773,12 +784,12 @@ COMMON_FEMALE_NAMES = frozenset({
     "angel", "goddess", "queen", "princess", "duchess", "lady", "madam", "maiden", "woman", "girl",
     "sister", "mother", "aunt", "wife", "bride", "maid", "waitress", "receptionist", "heroine",
     "daughter-in-law", "gossipmonger", "housewife", "housewives", "villager", "peasant", "ruozhu",
-    "dryad", "lynx", "lamia", "serpent", "navigatrix", "baroness",
+    "yun zhi", "zhi", "dryad", "lynx", "lamia", "serpent", "navigatrix", "baroness",
 })
 
 COMMON_MALE_NAMES = frozenset({
     "will", "cloud", "ethan", "damian", "erebus", "damon", "xenos", "bern", "ian", "miguel", "yihong",
-    "yihong", "zepei", "zehao", "shugen", "liu", "san",
+    "zepei", "zehao", "shugen", "liu", "san", "lu yang", "meng jingzhou", "dai bufan", "man gu", "river spirit",
     "zashan", "heiden", "aster", "alvero", "zen", "aedan", "devlin", "merlin", "arthur", "kay",
     "ector", "geraint", "gawain", "pellinore", "thrain", "marcus", "brannoc", "lot", "mark",
     "urien", "carados", "brandegoris", "dubricus", "accolon", "malakor", "vane", "hollis",
@@ -827,20 +838,24 @@ RE_SYSTEM_LINE = re.compile(
     r"(?:Ding!|The\s+Pendragon\s+Codex|Corrupted\s+System|Corrupted\s+Codex|Caer-Londin\s+Harbor\s+Status|"
     r"Rebel\s+Coalition\s+Fracture\s+Event|System(?:\s+(?:Alert|Message|Warning|Notice|Notification))?|"
     r"Warning!|Notice:|Announcement:|Prompt:|Quest(?:\s+(?:Updated|Alert|Complete))?:|"
-    r"Status(?:\s+Window)?:|Stats?:|Skill(?:\s+Acquired)?:|Level\s+Up!?|Inventory:|Reward:|"
-    r"Job\s+selection\s+complete\.|Naming\s+successful\.|Please\s+select\s+a\s+birthplace|City\s+confirmed\.)"
+    r"Status(?:\s+Window)?:|Stats?(?:\s+Points)?\s*:|Skill(?:\s+Acquired)?:|Level\s+Up!?|Your\s+level\s+has\s+increased|"
+    r"You\s+Have\s+Killed|Rank\s*:|Duration\s*:|Cooldown\s*:|Investment\s+Complete|Target\s*:|"
+    r"First\s+Investment|Bond\s+Established|Host\s+System|Due\s+to\s+successful|Dual\s+Affinity|"
+    r"Permanent\s+Stat\s+Gains|Starter\s+Survivor\s+Pack|Claim\s+now\??|"
+    r"(?:Strength|Agility|Vitality|Perception|Intelligence|Endurance|Luck|Resistance|Speed|HP|MP|SP)\s*:\s*[+-]?\d+|"
+    r"Inventory:|Reward:|Job\s+selection\s+complete\.|Naming\s+successful\.|Please\s+select\s+a\s+birthplace|City\s+confirmed\.)"
     r".*$",
     re.I,
 )
-RE_BRACKETED_SYSTEM_PARA = re.compile(r"^[\[\【\〖\『\《\［]([^\]\】\〗\』\》\］]{1,360})[\]\】\〗\』\》\］]$")
+RE_BRACKETED_SYSTEM_PARA = re.compile(r"^[\[\【\〖\『\《\［]([^\]\】\〗\』\》\］]{1,500})[\]\】\〗\』\》\］]$", re.S)
 RE_SYSTEM_INLINE = re.compile(
-    r"(?:[\[\【\〖\『\《\［\{])(?:Ding!|The\s+Pendragon\s+Codex|System|Notice|Warning|Announcement|Prompt|Quest|Stat|Skill|Level|Lv\.|Inventory|Reward).*?(?:[\]\】\〗\』\》\］\}])",
+    r"(?:[\[\【\〖\『\《\［\{])(?:Ding!|The\s+Pendragon\s+Codex|System|Notice|Warning|Announcement|Prompt|Quest|Stat|Skill|Level|Lv\.|Inventory|Reward|Host|Instilling|Rank|Duration|Cooldown|Investment|Target|Dual\s+Affinity|Starter).*?(?:[\]\】\〗\』\》\］\}])",
     re.I,
 )
 
 RE_QUOTE_SPAN = re.compile(r'("[^"]+"|\u201c[^\u201d]+\u201d)')
 RE_INLINE_SINGLE_THOUGHT = re.compile(
-    r"(?:^|(?<=\s))['\u2018]((?:[^'\u2019]|(?<=\w)['\u2019](?=\w)){3,220}?)['\u2019](?=\s|$|[.,!?])"
+    r"(?:^|(?<=\s))['\u2018\u2019]((?:[^'\u2019]|(?<=\w)['\u2019](?=\w)){3,220}?)['\u2019](?=\s|$|[.,!?])"
 )
 RE_MULTI_ASTERISK_SFX = re.compile(r"^\*[^*]{1,35}\*(?:\s+\*[^*]{1,35}\*)*$")
 RE_STANDALONE_ONOMATOPOEIA = re.compile(
@@ -874,7 +889,9 @@ SPEECH_VERBS = (
 ROLE_EPITHETS = (
     r"cadet|baker|baron|captain|sergeant|priest|bishop|archbishop|king|duke|queen|"
     r"navigatrix|admiral|smith|dwarf|elf|dryad|lynx|lamia|serpent|scout|knight|"
-    r"warden|guard|woman|girl|man|boy|witch|envoy|fence|monarch|lord|lady|daughter-in-law"
+    r"warden|guard|woman|girl|man|boy|witch|envoy|fence|monarch|lord|lady|daughter-in-law|"
+    r"spirit|river\s+spirit|teacher|instructor|professor|student|friend|classmate|"
+    r"examiner|host|disciple|senior|junior|elder|youth|young\s+man|old\s+man|homeowner|spokesman"
 )
 
 RE_POST_QUOTE_SV = re.compile(
@@ -952,6 +969,7 @@ NON_SPEAKER_PROPER_NOUNS = frozenset({
     "january", "february", "march", "april", "may", "june", "july", "august",
     "september", "october", "november", "december", "christmas", "halloween", "patreon", "discord",
     "warden", "sky-beacon", "iron-heart", "camelot", "logres", "lothian", "cornwall", "avalon",
+    "hanging monastery", "dao-seeking sect", "tao-seeking sect", "ancient barbarian tribe", "heart-seeking mountain",
 })
 
 FEMALE_LEXICAL_CUES = re.compile(
@@ -990,8 +1008,15 @@ def refine_text_grammar_and_punctuation(text: str, line_type: str, target_langua
     if lang_code == "hi":
         cleaned = _normalize_hindi_text(cleaned, target_language="hi")
         return _normalize_hindi_text(normalize_hindi_punctuation(cleaned), target_language="hi")
-    else:
-        pass
+    elif lang_code == "bn":
+        cleaned = re.sub(r"(?<=[\u0980-\u09FF\"'\)\]])\.(?=\s|$|[\"'\)\]])", "।", cleaned)
+        cleaned = re.sub(r"\s+([।,!?;:])", r"\1", cleaned)
+        cleaned = re.sub(r"([।,!?;:])(?=[\u0980-\u09FFA-Za-z0-9])", r"\1 ", cleaned)
+        cleaned = re.sub(r"[,;:]+\s*([।.!?])", r"\1", cleaned)
+        cleaned = re.sub(r"([।!?])\s*[,;:.]+", r"\1", cleaned)
+        cleaned = re.sub(r"([।.!?])([\]\)\"'])\s*[।.]+", r"\1\2", cleaned)
+        cleaned = re.sub(r"।\s*।+", "।", cleaned)
+        return re.sub(r"\s{2,}", " ", cleaned).strip()
 
     if len(words) >= 16 and not re.search(r"[.!?,;:।]", cleaned):
         punct_model = _get_punct_model()
@@ -1083,52 +1108,23 @@ RE_INTIMATE_FEMALE_MOAN = re.compile(
 
 
 def _load_disk_character_registries(target_language: str = "en") -> Dict[str, Any]:
-    """Loads language-specific master and session registries, preserving locked profiles."""
+    """Only loads the active session registry in cwd (prevents cross-novel character leakage)."""
     lang_code = normalize_lang_code(target_language)
     lang_suffix = "" if lang_code == "en" else f"_{lang_code}"
-    reg_filename = f"novel_entities_registry{lang_suffix}.json"
     staged_filename = f"session_entities_staged{lang_suffix}.json"
 
     merged: Dict[str, Any] = {}
-    cwd = os.getcwd()
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-
-    for path in (
-        os.path.join(cwd, reg_filename),
-        os.path.join(script_dir, reg_filename),
-    ):
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if isinstance(data, dict):
-                    for entry in data.values():
-                        if isinstance(entry, dict) and isinstance(entry.get("characters"), dict):
-                            for ck, cv in entry["characters"].items():
-                                if isinstance(cv, dict):
-                                    merged.setdefault(ck.strip().lower(), dict(cv))
-            except Exception:
-                pass
-
-    for root_dir in {cwd, script_dir}:
+    staged_p = os.path.join(os.getcwd(), staged_filename)
+    if os.path.isfile(staged_p):
         try:
-            for item in os.listdir(root_dir):
-                full_p = os.path.join(root_dir, item)
-                staged_p = (
-                    full_p
-                    if item == staged_filename
-                    else os.path.join(full_p, staged_filename)
-                )
-                if os.path.isfile(staged_p):
-                    with open(staged_p, "r", encoding="utf-8") as sf:
-                        sdata = json.load(sf)
-                    if isinstance(sdata, dict) and isinstance(sdata.get("characters"), dict):
-                        for ck, cv in sdata["characters"].items():
-                            if isinstance(cv, dict):
-                                merged[ck.strip().lower()] = dict(cv)
+            with open(staged_p, "r", encoding="utf-8") as sf:
+                sdata = json.load(sf)
+            if isinstance(sdata, dict) and isinstance(sdata.get("characters"), dict):
+                for ck, cv in sdata["characters"].items():
+                    if isinstance(cv, dict):
+                        merged[ck.strip().lower()] = dict(cv)
         except Exception:
             pass
-
     return merged
 
 
@@ -1200,12 +1196,18 @@ class FallbackCastTracker:
                         if g_alias not in [a.lower() for a in aliases]:
                             aliases.append(g_alias.title())
 
+            loaded_age = str(meta.get("age_category") or "young").lower()
+            if loaded_age == "elder" and not any(
+                t in disp.lower() for t in ("old ", "elder", "grandma", "grandpa", "ancient", "archbishop", "patriarch", "master", "abbot")
+            ):
+                loaded_age = "young"
+
             self.registry[key_low] = {
                 "display_name": disp,
                 "gender": gender,
                 "voice": voice,
                 "pitch": str(meta.get("pitch") or "+0Hz"),
-                "age_category": str(meta.get("age_category") or "young").lower(),
+                "age_category": loaded_age,
                 "aliases": aliases,
             }
             self.locked_keys.add(key_low)
@@ -1334,9 +1336,10 @@ class FallbackCastTracker:
             explicit_gender=force_gender,
         )
         age_cat = "young"
-        if any(t in low or t in context_window.lower() for t in ("old ", "elder", "grandma", "grandpa", "ancient", "archbishop")):
+        # Only assign 'elder' when the character's OWN name/title is an elder, not when talking about "clan elders"
+        if any(t in low for t in ("old ", "elder", "grandma", "grandpa", "ancient", "archbishop", "patriarch", "master", "senior")):
             age_cat = "elder"
-        elif any(t in low or t in context_window.lower() for t in ("kid", "teen", "boy", "girl", "young", "cadet", "squire")):
+        elif any(t in low or t in context_window.lower() for t in ("kid", "teen", "boy", "girl", "young", "youth", "cadet", "squire", "sixteen")):
             age_cat = "teen"
 
         voice = self._next_voice_for_gender(gender, canonical_name)
@@ -1451,7 +1454,8 @@ class FallbackCastTracker:
     def _detect_female_heroine(self, text: str) -> bool:
         if re.search(
             r"\b(?:pregnant|pregnancy|unwed\s+mother|abandoned\s+(?:woman|wife|girl)|"
-            r"her\s+(?:belly|womb|stomach|predecessor)|she\s+(?:was|had|felt|touched|woke|realized))\b",
+            r"her\s+(?:belly|womb|stomach|predecessor)|"
+            r"my\s+(?:breasts?|nipples?|bra|panties|mound|pearl|lower\s+lips|clit|pussy|womb|skirt|dress|gown|makeup|handbag))\b",
             text,
             re.I,
         ):
@@ -1473,32 +1477,31 @@ class FallbackCastTracker:
                     self.registry[self.mc_key].get("voice", ""), "Female", self.mc_key
                 )
 
-        # 1. Discover first-person & close-3rd-person protagonist names/aliases (e.g., "Shi Feng", "Brother Feng")
-        mc_patterns = [
-            re.compile(r"\b(?:my\s+name\s+is|call\s+me|I\s+am|I'm)\s+([A-Z][a-zA-Z]{2,18})\b"),
-            re.compile(r"\bcalled\s+me\s+[A-Z][a-zA-Z]+,\s*not\s+([A-Z][a-zA-Z]{2,18})(?:\s+or\s+([A-Z][a-zA-Z]{2,18}))?\b"),
-            re.compile(r'"([A-Z][a-zA-Z]{2,18})\s+[A-Z][a-zA-Z]{2,18},\s*I\'m\b'),
-            re.compile(r"\bBrother\s+([A-Z][a-zA-Z]{2,18})\b"),
-        ]
-        # Register 3rd-person protagonist lead when repeated >= 4 times in chapter
-        lead_3p = re.findall(r"\b([A-Z][a-zA-Z]{2,12}\s+[A-Z][a-zA-Z]{2,12})\b", text[:6000])
-        if lead_3p:
-            from collections import Counter
-            top_pair, cnt = Counter(lead_3p).most_common(1)[0]
-            if cnt >= 4 and top_pair.split()[0].lower() not in NON_SPEAKER_PROPER_NOUNS:
-                for tok_n in (top_pair, top_pair.split()[-1]):
-                    self.mc_aliases.add(tok_n.lower())
-                    self.alias_to_key[tok_n.lower()] = self.mc_key
-        for pat in mc_patterns:
-            for m in pat.finditer(text):
-                for grp in m.groups():
-                    if grp and grp.lower() not in NON_SPEAKER_PROPER_NOUNS and self._lookup_locked_profile(grp) is None:
-                        if self.mc_display == "Protagonist":
+        # 1. Discover 1st-person protagonist name when 1st-person narration or self-introduction appears
+        has_first_person_narr = bool(re.search(r"(?:^|\.\s+|\n)(?:I|My)\s+[a-z]", text[:4000]))
+        if has_first_person_narr:
+            mc_patterns = [
+                re.compile(r"\b(?:my\s+name\s+is|the\s+name's|call\s+me|I\s+am|I'm)\s+([A-Z][a-zA-Z]{2,18}(?:\s+[A-Z][a-zA-Z]{2,18})?)\b"),
+                re.compile(r"\b(?:You\s+are\s+so\s+beautiful|Don't\s+be\s+afraid|I\s+can\s+smell\s+your\s+desire|That's\s+it)\s+([A-Z][a-zA-Z]{2,18})\b"),
+            ]
+            for pat in mc_patterns:
+                for m in pat.finditer(text):
+                    grp = m.group(1)
+                    if grp and grp.lower() not in NON_SPEAKER_PROPER_NOUNS:
+                        if self.mc_display in ("Protagonist", "Heroine"):
                             self.mc_display = grp
                             if self.mc_key in self.registry:
                                 self.registry[self.mc_key]["display_name"] = grp
                         self.mc_aliases.add(grp.lower())
-                        self.alias_to_key.setdefault(grp.lower(), self.mc_key)
+                        self.alias_to_key[grp.lower()] = self.mc_key
+
+        # Register frequent 2-word character names intact so bare surnames never split into separate speakers
+        from collections import Counter
+        pair_counts = Counter(re.findall(r"\b([A-Z][a-zA-Z]{1,12}\s+[A-Z][a-zA-Z]{2,14})\b", text[:12000]))
+        for full_pair, cnt in pair_counts.items():
+            w1, w2 = full_pair.split()
+            if cnt >= 2 and w1.lower() not in NON_SPEAKER_PROPER_NOUNS and w2.lower() not in NON_SPEAKER_PROPER_NOUNS:
+                self.register_or_get(full_pair, text[:4000])
 
         # 2. Optional spaCy PERSON NER pass
         if _NLP is not None:
@@ -1538,21 +1541,6 @@ class FallbackCastTracker:
 
     def _match_signature_address(self, quote_text: str) -> Optional[Dict[str, Any]]:
         q_low = quote_text.lower().strip()
-        if re.match(r"^master\b", q_low):
-            locked = self._lookup_locked_profile("ember")
-            if locked:
-                return locked
-        if re.match(r"^leader\b", q_low):
-            for k in ("fang", "fong"):
-                locked = self._lookup_locked_profile(k)
-                if locked:
-                    return locked
-        if "old lady" in q_low or re.search(r",\s*kid[.!?]?$", q_low):
-            locked = self._lookup_locked_profile("fatima")
-            if locked:
-                return locked
-        if re.search(r"\bnice\s+try,\s*brother\b", q_low):
-            return self.get_active_male()
         if "his highness" in q_low:
             return self.get_active_female()
         if any(p in q_low for p in ("i'm your aunt", "my sister's son", "my nephew", "morning, handsome")):
@@ -1723,6 +1711,18 @@ class FallbackCastTracker:
     ) -> Dict[str, Any]:
         wide_ctx = f"{prev_para_text[-140:]} {pre_context} {post_context} {next_para_text[:140]} {next2_para_text[:120]}"
 
+        # 0. Direct self-introduction inside dialogue ("My name is Lu Yang" / "The name's Meng Jingzhou" / "I am the River Spirit")
+        self_intro_m = re.search(
+            r"\b(?:my\s+name\s+is|the\s+name's|i\s+am(?:\s+the)?|i'm(?:\s+the)?)\s+([A-Z][a-zA-Z'-]{1,18}(?:\s+[A-Z][a-zA-Z'-]{1,18})?)\b",
+            quote_text,
+        )
+        if self_intro_m:
+            intro_name = self_intro_m.group(1).strip()
+            if intro_name.lower() not in NON_SPEAKER_PROPER_NOUNS:
+                sp = self.register_or_get(intro_name, f"{quote_text} {wide_ctx}")
+                self._record_turn(sp["display_name"])
+                return sp
+
         # 1. Same-paragraph post-quote attribution
         if post_context.strip():
             sp = self._extract_post_speaker(post_context, wide_ctx)
@@ -1828,26 +1828,26 @@ class FallbackCastTracker:
                     self._record_turn(mc["display_name"])
                     return mc
 
-        # 8. Alternate to MC when another speaker just spoke in prev_para and MC is responding
+        # 8. Two-way turn alternation for un-tagged back-and-forth dialogue
         if self.last_active_speaker:
             curr_locked = self._lookup_locked_profile(self.last_active_speaker)
             if curr_locked:
                 if (
-                    curr_locked["display_name"].lower() not in self.mc_aliases
-                    and ('"' in prev_para_text or "\u201c" in prev_para_text)
+                    ('"' in prev_para_text or "\u201c" in prev_para_text)
                     and not pre_context.strip()
                     and not post_context.strip()
                 ):
-                    mc = self.get_mc()
-                    self._record_turn(mc["display_name"])
-                    return mc
+                    # Pick the other recent participant in this scene if available, otherwise MC
+                    for prev_sp_name in reversed(self.recent_speakers[:-1]):
+                        other_locked = self._lookup_locked_profile(prev_sp_name)
+                        if other_locked and other_locked["display_name"] != curr_locked["display_name"]:
+                            self._record_turn(other_locked["display_name"])
+                            return other_locked
+                    if curr_locked["display_name"].lower() not in self.mc_aliases:
+                        mc = self.get_mc()
+                        self._record_turn(mc["display_name"])
+                        return mc
                 return curr_locked
-
-        # 9. Context-aware fallback: prefer active female when female cues appear without explicit male actors
-        if re.search(r"\b(?:daughter-in-law|woman|girl|mother|sister|wife|ruozhu|bai\s+lin|pregnant)\b", wide_ctx, re.I) and not re.search(r"\b(?:father|brother|son|uncle|village\s+head|liu\s+san|bai\s+yihong|bai\s+zepei)\b", wide_ctx, re.I):
-            f_sp = self.get_active_female("Liu Third Daughter-in-Law")
-            self._record_turn(f_sp["display_name"])
-            return f_sp
 
         mc = self.get_mc()
         self._record_turn(mc["display_name"])
@@ -1959,7 +1959,7 @@ def build_dual_texts(
     clean = re.sub(r"([.!?])\s*,+", r"\1", clean)
     clean = re.sub(r",\s*([.!?…।])", r"\1", clean)
     clean = re.sub(r"\b([a-z]{3,})\.\s+([a-z]{3,})\b", r"\1 \2", clean)
-    if lang_code == "hi":
+    if lang_code in ("hi", "bn"):
         clean = re.sub(r"[,;:\s]+$", "", clean).strip()
         if not clean:
             return "", ""
@@ -1984,6 +1984,14 @@ def build_dual_texts(
     display_text = clean
     if lang_code == "hi":
         return display_text, _sculpt_hindi_tts_text(display_text)
+    if lang_code == "bn":
+        bn_tts = normalize_bengali_phonetics(display_text)
+        bn_tts = re.sub(r"[\[\]*]", "", bn_tts)
+        bn_tts = re.sub(r"[\u2014\u2013]|-{2,}|\.{2,}|…", ", ", bn_tts)
+        bn_tts = re.sub(r",\s*([।.!?])", r"\1", bn_tts)
+        bn_tts = re.sub(r",\s*,+", ",", bn_tts)
+        bn_tts = re.sub(r"\s{2,}", " ", bn_tts).strip()
+        return display_text, (bn_tts or display_text)
 
     tts_text = clean
     tts_text = re.sub(r"\[([^\]]+)\]", r"\1", tts_text)
@@ -2073,7 +2081,7 @@ def classify_solfege_pitch_tier(
     if any(w in low for w in ("help", "h...e...l...p", "run!", "watch out", "look out", "dodge", "hurry", "quick!", "incoming", "shoot!", "go, now", "wait!", "hold the line", "clear the")):
         return "alarmed_spike", "fearful", False
 
-    if re.search(r"\b(?:y-you|n-no|w-what|t-that|w-we|i-i|sh-slow|b-briar)\b", low) or ("?!" in text) or (
+    if re.search(r"\b(?:y-you|n-no|w-what|t-that|w-we|i-i|sh-slow|b-briar)\b", low) or ("?!" in text) or ("!?" in text) or (
         nrc_scores.get("surprise", 0) >= 1 and nrc_scores.get("fear", 0) >= 1
     ):
         return "alarmed_spike", "fearful", False
@@ -2091,11 +2099,19 @@ def classify_solfege_pitch_tier(
     ):
         return "menacing_growl", "angry", False
 
+    # Check questions & exclamations BEFORE elder/authoritative lock so questions always lift in pitch
+    if "?" in text:
+        if "!" in text:
+            return "alarmed_spike", "fearful", False
+        return "inquisitive_tilt", "curious", False
+
+    if "!" in text:
+        if "!!" in text or text.count("!") >= 2:
+            return "defiant_shout", "angry", False
+        return "buoyant_lift", "excited", False
+
     if age == "elder" or any(w in low for w in ("decree", "order", "silenced", "obey", "council", "laws and rules", "hearken", "witness", "sit down", "come in", "attention")):
         return "authoritative_low", "solemn", False
-
-    if text.strip().endswith("?"):
-        return "inquisitive_tilt", "curious", False
 
     if (
         any(w in low for w in ("haha", "hehe", "joked", "thanks", "thank you", "great", "congratulations", "welcome", "kid", "old lady", "good work", "morning", "evening", "good luck", "bravo", "hah!"))
@@ -2111,7 +2127,7 @@ def classify_solfege_pitch_tier(
 
 def compute_segment_rate(line_type: str, pitch_tier: str, target_language: str = "en") -> str:
     lang_code = normalize_lang_code(target_language)
-    if lang_code == "hi":
+    if lang_code in ("hi", "bn"):
         if line_type == "System":
             return "+3%"
         if line_type == "Dialogue":
@@ -2188,7 +2204,7 @@ def detect_literal_sfx(text: str, line_type: str, bgm_mood: str, speaker_gender:
             return "pain"
     if re.search(r"\b(beast\s+roared|monster\s+roared|turned\s+into\s+a\s+werewolf|screeched\s+violently|deafening\s+roar|loud\s+roar\s+echoed|agonized\s+cry|dragon-roar|leonine\s+roar)\b", t_low):
         return "monster"
-    if re.search(r"\b(low\s+snarl|snarled\s+menacingly|growled\s+with\s+bared\s+fangs|lupine\s+betrayal)\b", t_low):
+    if re.search(r"\b(low\s+snarl|snarled\s+menacingly|growled\s+with\s+bared\s+fangs|lupine\s+betrayal|hissed\s+loudly|bared\s+its\s+fangs)\b", t_low):
         return "snarl"
     if re.search(r"\b(war\s+drums?\s+beat|marching\s+drums?\s+echoed|assault-drums|war-horns?)\b", t_low):
         return "wardrum"
@@ -2303,9 +2319,9 @@ def detect_literal_sfx(text: str, line_type: str, bgm_mood: str, speaker_gender:
         and re.search(r"\b(bright\s+red|shyly\s+smiled|patted\s+(?:her|his)\s+head|laced\s+(?:her|his|our)\s+fingers|fingers\s+slipped\s+through|hugged\s+one\s+of\s+my\s+arms|snuggling\s+my|kiss\s+on\s+my\s+cheek)\b", t_low)
     ):
         return "heartwarm"
-    if line_type != "Dialogue" and re.search(r"\b(phantom\s+murmurs?|eldritch\s+whispers?|voices?\s+coiling\s+in\s+(?:his|her)\s+head)\b", t_low):
+    if line_type != "Dialogue" and re.search(r"\b(phantom\s+murmurs?|eldritch\s+whispers?|voices?\s+coiling\s+in\s+(?:his|her)\s+head|chanting\s+lowly|muttered\s+an\s+incantation)\b", t_low):
         return "whisper"
-    if re.search(r"\b(unnatural\s+chill|temperature\s+dropped|chilling\s+presence)\b", t_low):
+    if re.search(r"\b(unnatural\s+chill|temperature\s+dropped|chilling\s+presence|spine\s+chilled|goosebumps\s+rose|pitch-black\s+abyss)\b", t_low):
         return "haunt"
     if re.search(r"\b(distant\s+howl|wolf\s+howl(?:ed|ing)?)\b", t_low):
         return "howl"
@@ -2574,6 +2590,12 @@ def _is_scare_quote(spoken: str, pre_ctx: str, post_ctx: str) -> bool:
     post_s = post_ctx.strip()
     words = spoken.split()
 
+    if len(words) == 1 and re.fullmatch(r"[0-9A-Za-z]+", spoken) and not re.search(r"[!?]$", spoken):
+        if re.search(r"\b(?:shaped\s+like\s+a|massive|letter|number|symbol)\s*$", pre_s, re.I) or re.match(
+            r"^(?:[-–—]|\s*[-–—])", post_s
+        ):
+            return True
+
     if not pre_s:
         return False
 
@@ -2592,6 +2614,10 @@ def _is_scare_quote(spoken: str, pre_ctx: str, post_ctx: str) -> bool:
 
 
 def _is_inline_single_quote_thought(inner: str, lead_text: str, tail_text: str) -> bool:
+    if tail_text.lstrip().startswith("-"):
+        return False
+    if len(inner.split()) < 2:
+        return False
     lead_s = lead_text.strip()
     tail_s = tail_text.strip()
 
@@ -2676,6 +2702,15 @@ def _map_onomatopoeia_to_sfx(raw_sound: str) -> str:
         if w.startswith("bwooo"):
             return "wardrum"
     return "impact"
+
+
+RE_UNQUOTED_1P_THOUGHT_PIVOT = re.compile(
+    r"(?<=[.!?])\s+(?=(?:I\s+(?:was|am|have|had|don't|didn't|can't|couldn't|guess|wonder|hope|remember|just|simply|naturally|truly|actually)\b|"
+    r"So\s+what\s+if\s+I\b|What\s+if\s+I\b|Why\s+didn't\s+you\b|How\s+did\s+[A-Z]\w+\s+make\b|"
+    r"How\s+can\s+there\s+be\b|There's\s+no\s+way\s+(?:she|he)\b|Not\s+once\s+have\s+I\b|"
+    r"After\s+all,\s+this\s+is\b|As\s+for\s+[A-Z]\w+,\s+I\b|If\s+I\s+remember\s+correctly\b|"
+    r"The\s+[A-Z]\w+\s+Family\s+has\b|Could\s+this\s+third\s+round\b|Did\s+we\s+clear\s+it\b))",
+)
 
 
 # =====================================================================
@@ -3119,6 +3154,49 @@ def run_comprehensive_fallback_director(
                         cast.note_narration_context(post_sq)
                         narr_buffer.append((post_sq, False))
                     continue
+
+                # Separate unquoted 1st-person internal thoughts glued after 3rd-person narration sentences
+                if not re.search(r"(?:^|\.\s+)(?:I|My)\s+[a-z]", raw_text[:1500]):
+                    pivot_m = RE_UNQUOTED_1P_THOUGHT_PIVOT.search(narr_clean)
+                    if pivot_m:
+                        pre_narr = narr_clean[:pivot_m.start()].strip()
+                        thought_tail = narr_clean[pivot_m.end():].strip()
+                        if pre_narr and RE_ALPHANUM.search(pre_narr):
+                            cast.note_narration_context(pre_narr)
+                            narr_buffer.append((pre_narr, is_first_narr_in_para))
+                            is_first_narr_in_para = False
+                        _flush_narration_buffer()
+
+                        if thought_tail and RE_ALPHANUM.search(thought_tail):
+                            thinker = cast._extract_pre_speaker(pre_narr or prev_para_raw, f"{pre_narr} {thought_tail}") or cast.get_mc()
+                            th_affect = analyze_affect_vader_nrc(thought_tail)
+                            th_mood = score_segment_bgm_mood(thought_tail, th_affect)
+                            th_tier, th_emo, _ = classify_solfege_pitch_tier(thought_tail, "Dialogue", False, th_mood, thinker, th_affect)
+                            if th_tier == "conversational_mid":
+                                th_tier = "thoughtful_drawl"
+                            th_disp, th_tts = build_dual_texts(thought_tail, "Dialogue", th_tier, target_language=lang_code)
+                            if th_disp:
+                                staged_rows.append({
+                                    "line_id": "0000",
+                                    "speaker": thinker["display_name"],
+                                    "gender": thinker["gender"],
+                                    "line_type": "Dialogue",
+                                    "emotion": th_emo,
+                                    "age_category": thinker["age_category"],
+                                    "display_text": th_disp,
+                                    "tts_text": th_tts,
+                                    "text": th_disp,
+                                    "voice": thinker["voice"],
+                                    "pitch_tier": th_tier,
+                                    "pitch": thinker.get("pitch", "+0Hz"),
+                                    "rate": compute_segment_rate("Dialogue", th_tier, lang_code),
+                                    "lung_reset": False,
+                                    "pause_duration": 0.0,
+                                    "sfx": detect_literal_sfx(th_disp, "Dialogue", th_mood, thinker["gender"]),
+                                    "bgm_mood": th_mood,
+                                })
+                                prev_spoken_speaker = thinker["display_name"]
+                        continue
 
                 cast.note_narration_context(narr_clean)
                 narr_buffer.append((narr_clean, is_first_narr_in_para))

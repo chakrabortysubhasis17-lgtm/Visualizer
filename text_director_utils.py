@@ -589,6 +589,230 @@ def apply_local_hindi_style(text: str, genre_hint: str = "") -> str:
     return out
 
 
+BENGALI_BOLCHAL_LEXICON_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "bengali_bolchal_lexicon.json",
+)
+_BN_BOLCHAL_UNIFIED_REGEX: Optional[re.Pattern] = None
+_BN_BOLCHAL_LITERAL_MAP: Dict[str, str] = {}
+_BN_BOLCHAL_REGEX_LIST: List[Tuple[re.Pattern, str]] = []
+_BN_WORD_CHAR = r"[\w\u0980-\u09FF]"
+
+
+def _init_bolchal_bengali_engine() -> None:
+    global _BN_BOLCHAL_UNIFIED_REGEX, _BN_BOLCHAL_LITERAL_MAP, _BN_BOLCHAL_REGEX_LIST
+    if _BN_BOLCHAL_UNIFIED_REGEX is not None or _BN_BOLCHAL_REGEX_LIST:
+        return
+
+    raw_rules: List[Tuple[str, str]] = []
+    if os.path.isfile(BENGALI_BOLCHAL_LEXICON_PATH):
+        try:
+            with open(BENGALI_BOLCHAL_LEXICON_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                for _, v in data.items():
+                    if isinstance(v, str):
+                        raw_rules.append((_, v))
+                    elif isinstance(v, dict):
+                        for sub_k, sub_v in v.items():
+                            if isinstance(sub_v, str):
+                                raw_rules.append((sub_k, sub_v))
+        except Exception as exc:
+            print(f"[Bengali Bolchal Warning] Failed loading '{BENGALI_BOLCHAL_LEXICON_PATH}': {exc}", flush=True)
+
+    raw_rules.sort(key=lambda pair: len(pair[0]), reverse=True)
+    literal_map: Dict[str, str] = {}
+    literal_alternates: List[str] = []
+    regex_rules: List[Tuple[re.Pattern, str]] = []
+
+    for pat, repl in raw_rules:
+        pat_clean = pat.strip()
+        repl_clean = repl.strip()
+        if not pat_clean or pat_clean == repl_clean:
+            continue
+        if not re.search(r"[\\^$.|?*+()\[\]{}]", pat_clean):
+            if pat_clean not in literal_map:
+                literal_map[pat_clean] = repl_clean
+                literal_alternates.append(re.escape(pat_clean))
+        else:
+            try:
+                wrapped = rf"(?<!{_BN_WORD_CHAR}){pat_clean}(?!{_BN_WORD_CHAR})"
+                regex_rules.append((re.compile(wrapped), repl_clean))
+            except re.error:
+                pass
+
+    _BN_BOLCHAL_LITERAL_MAP = literal_map
+    _BN_BOLCHAL_REGEX_LIST = regex_rules
+    if literal_alternates:
+        _BN_BOLCHAL_UNIFIED_REGEX = re.compile(
+            rf"(?<!{_BN_WORD_CHAR})(?:" + "|".join(literal_alternates) + rf")(?!{_BN_WORD_CHAR})"
+        )
+
+
+def apply_local_bengali_style(text: str, genre_hint: str = "") -> str:
+    """Single-pass Bolchal Bengali converter with Bengali Unicode boundaries."""
+    if not text:
+        return text
+    try:
+        _init_bolchal_bengali_engine()
+    except Exception:
+        return text
+
+    out = text
+    for pat, repl in _BN_BOLCHAL_REGEX_LIST:
+        out = pat.sub(repl, out)
+    if _BN_BOLCHAL_UNIFIED_REGEX is not None:
+        out = _BN_BOLCHAL_UNIFIED_REGEX.sub(
+            lambda m: _BN_BOLCHAL_LITERAL_MAP.get(m.group(0), m.group(0)),
+            out,
+        )
+    # Normalize Bengali currency danda (\u09F7 '৷') to standard danda (\u0964 '।')
+    out = out.replace("\u09F7", "।")
+
+    # Repair Google Translate proper-noun, idiom & homograph calques across genres
+    bn_calque_fixes = [
+        (r"(?:[A-Za-z\u0980-\u09FF]+-)?সিকিং\s+সেক্ট", "দাও-সিকিং সেক্ট"),
+        (r"ম্যাজ(?:\s+নেটওয়ার্ক|\s+অ্যাপার্টমেন্ট|াজ\s+ব্যবসায়িক|\s+ব্যবসায়ী|\s+ট্রেজারার)?\s+ট্রেজার", "ম্যাজিক্যাল ট্রেজার"),
+        (r"নজর\s+চার্ম\s+করে", "দৃষ্টি আকর্ষণ করে"),
+        (r"ভুল\s+টার্গেট\s+করলেন", "ভুল লক্ষ্য করলেন"),
+        (r"প্যাটার্ন\s+টার্গেট\s+করেছেন", "প্যাটার্ন লক্ষ্য করেছেন"),
+        (r"চাঁদ\s+ক্যালেন্ডার", "চন্দ্র ক্যালেন্ডার"),
+        (r"বুড়ো\s+কুড়াল", "পুরনো কুড়াল"),
+        (r"সে\s+টাকায়\s+ঠিক\s+আছে", "সে একদম ঠিক ধরেছে"),
+        (r"যখন\s+আমি\s+এসেছিলাম\s+তখন", "যখন আমার হুঁশ ফিরল তখন"),
+        (r"ফ্রেমেউসের", "ফাঁসানোর"),
+        (r"ভাগ্যের\s+কাছে\s+নিজেকে\s+পদত্যাগ\s+করেছিলেন", "ভাগ্যের ওপর সব ছেড়ে দিয়েছিল"),
+        (r"তার\s+উপর\s+ভোর", "সে আসল ব্যাপারটা বুঝতে পারল"),
+        (r"তিনটি\s+পরিসংখ্যান\s+হাজির", "তিনটি মূর্তি হাজির হলো"),
+        (r"অন্ত্রের\s+অনুভূতি", "মনের ভেতরের অনুভূতি"),
+        (r"বিড়াল\s+আর\s+কুকুরদের\s+বৃষ্টি", "মুষলধারে বৃষ্টি"),
+        (r"কান\s+(?:ছিঁড়ে|খাড়া\s+হয়ে)\s+গেল", "মনোযোগ দিয়ে শুনল"),
+        (r"হাই\s+তুলেছে", "দীর্ঘশ্বাস ফেলল"),
+        (r"শ্যাডেনফ্রেউডে", "বিদ্রূপের হাসি"),
+        (r"একটি\s+ঘামও\s+ভাঙেনি", "এক ফোঁটা ঘামও ঝরেনি"),
+        (r"মুখভরা\s+বাতাস\s+হাঁসলেন", "লম্বা শ্বাস নিল"),
+        (r"ঠোঁট\s+ফাটিয়ে\s+দিল", "মুখ খুলল"),
+        (r"কয়েকশো\s+ঝাং\s+পর্যন্ত\s+(?:গুলি\s+করেছে|তাড়াতাড়ি\s+বেড়েছে)", "কয়েকশো ঝাং উঁচু হয়ে উঠল"),
+        (r"আমাদের\s+নখ\s+নেই", "আমাদের পেরেক নেই"),
+        (r"নখ\s+ছাড়া", "পেরেক ছাড়াই"),
+        (r"চাঁদের\s+ওপরে\s+ছিলেন", "খুশিতে আত্মহারা হয়ে উঠল"),
+        (r"একই\s+পৃষ্ঠায়\s+তাদের\s+উভয়ের\s+সাথে", "দুজন একমত হতেই"),
+        (r"অনেক\s+মানা\s+কস্ট\s+হয়েছে|খুব\s+বেশি\s+মানা\s+কস্ট", "অনেক শক্তি খরচ হয়"),
+        (r"ইতিহাসের\s+ইতিহাসে", "ইতিহাসের পাতায়"),
+        (r"শূকর\s+রাক্ষস\s+এইমাত্র\s+এটিতে\s+(?:কুণ্ঠিত\s+হয়েছে|কুঁচকেছে)", "বিশাল শূকর রাক্ষস যেন এটিকে খুবলে খেয়েছে"),
+        (r"আত্মা\s+নদী", "রিভার স্পিরিট"),
+        (r"নদী\s+আত্মা", "রিভার স্পিরিট"),
+        (r"আত্মা\s+জোর", "স্পিরিট এনার্জি"),
+        (r"আত্মা\s+শক্তি", "স্পিরিট এনার্জি"),
+        (r"যুদ্ধের\s+অক্ষ(?:গুলি|গুলো|ের)?", lambda m: m.group(0).replace("অক্ষ", "কুড়াল")),
+        (r"কাল্টিভেটরার|কাল্টিভেটরা", "কাল্টিভেটররা"),
+        (r"(?:তিনটি|দুটি|ভিন্ন|কোন|এই|সেই|সমস্ত)\s+অক্ষ(?:ের|গুলো)?", lambda m: m.group(0).replace("অক্ষ", "কুড়াল")),
+        (r"অক্ষ\s+(?:ধরে|হাতে|নদীতে|থেকে|দিয়ে|ফেলে)", lambda m: m.group(0).replace("অক্ষ", "কুড়াল")),
+        # Chapter 1-5 & Cross-Genre Idiom / Homograph / Meaning Repairs
+        (r"আপনি\s+কত\s+পরিশ্রুত", "কী শৌখিন মানুষ আপনি"),
+        (r"গাড়ির\s+ভেতরে\s+থাকা\s+একজন\s+লোককে\s+হালকা\s+চিত্তে\s+জ্বালাতন\s+করে", "গাড়ির ভেতর থেকে এক লোক মজা করে টিপ্পনী কাটল"),
+        (r"নিজেকে\s+গাড়ির\s+আশ্রয়ে\s+উড়িয়ে\s+দেন", "লাফিয়ে গাড়ির ভেতরে আশ্রয় নিলেন"),
+        (r"দারুনভাবে\s+বসার\s+জন্য\s+একটি\s+জায়গা\s+খুঁজে\s+পেয়েছিলেন", "সাবধানে বসার জন্য একটু জায়গা খুঁজে নিলেন"),
+        (r"গাড়ির\s+অভ্যন্তরকে\s+মাটি\s+করে\s+দেবে", "গাড়ির ভেতরটা নোংরা করে দেবে"),
+        (r"খাস্তা\s+গন্ধ\s+ছেড়ে\s+দেয়", "সোঁদা গন্ধ ছড়িয়ে দেয়"),
+        (r"হ্রদের\s+মধ্যে\s+ভেতরে\s+ঢোকার\s+সাথে\s+সাথে", "হ্রদের জলে পড়ার সাথে সাথে"),
+        (r"তাদের\s+শ্বাসকষ্ট\s+করতে\s+উদ্বুদ্ধ\s+করেছিল", "তাদের ফিসফিস করে গালিগালাজ করতে বাধ্য করেছিল"),
+        (r"আচরণের\s+সাথে\s+বেইমানি\s+করেছিল", "স্বভাবের পরিচয় দিচ্ছিল"),
+        (r"বৃষ্টির\s+মধ্য\s+দিয়ে\s+ট্র্যাডিং\s+করবেন\s+না", "বৃষ্টির মধ্যে কাদা ভেঙে এতদূর হেঁটে আসতেন না"),
+        (r"খুব\s+বেশি\s+অতল", "একদমই নিকৃষ্ট মানের"),
+        (r"তার\s+আত্মীয়\s+আত্মার\s+সাথে\s+দেখা\s+করেছেন", "মনের মতো সঙ্গী খুঁজে পেয়েছেন"),
+        (r"গোবর\s+আর\s+বৃষ্টির\s+মধ্যে", "কাদা আর বৃষ্টির মধ্যে"),
+        (r"পুরানো\s+কুয়াশারা", "বুড়ো ওস্তাদরা"),
+        (r"তার\s+সাজা\s+শেষ\s+করার\s+আগেই", "তার কথা শেষ করার আগেই"),
+        (r"দাই\s+বুফানের\s+ছাত্ররা\s+সংকুচিত", "দাই বুফানের চোখের মণি সংকুচিত হয়ে গেল"),
+        (r"রিভার\s+স্পিরিট\s+রিফ্লেক্সিভলি\s+পুনরাবৃত্তি", "রিভার স্পিরিট যান্ত্রিকভাবেই একই কথা পুনরাবৃত্তি করল"),
+        (r"মেং\s+জিংঝো\s+মায়াময়\s+ডোমেইনে\s+আচ্ছন্ন", "মেং জিংঝো মায়াময় ডোমেইনের ভেতর চিৎকার করে উঠল"),
+        (r"কেউ\s+একজন\s+তাদের\s+নিরাশা\s+কণ্ঠস্বর", "কেউ একজন হতাশ গলায় বলে উঠল"),
+        (r"লু\s+ইয়াং\s+বিমিত", "লু ইয়াং একগাল হাসল"),
+        (r"অজ্ঞান\s+হয়ে\s+তার\s+মুঠি\s+মুঠো\s+করে\s+রেখেছিল", "অজান্তেই হাতের মুঠো শক্ত করে ফেলেছিল"),
+        (r"ভূওপরের\s+উপরে", "জলের ওপরে"),
+        (r"স্পিরিট\s+নদী", "রিভার স্পিরিট"),
+        (r"আউট\s+আউট", "বাদ দিয়ে দিল"),
+        (r"হচ্ছে\s+কি\s+হয়েছে", "এ কী কাণ্ড ঘটল"),
+        (r"কি\s+হল\s+ক", "এ আবার কী"),
+        (r"ভিজিয়ে-ভেজা", "কাকভেজা"),
+        (r"মনে\s+পড়া\s+করিয়ে\s+দেওয়ার", "মনে করিয়ে দেওয়ার"),
+        (r"কথা\s+মনে\s+পড়া\s+করতেন\s+না", "কথা মনে পড়ত না"),
+        (r"একটি\s+বিশাল\s+ছিল\s+বলা\s+আরও\s+উপযুক্ত", "একটি বিশাল কাঠের কাঠামো বলাটাই আরও মানানসই"),
+        (r"অসভ্য\s+বংশের", "বিরল প্রজাতির"),
+        (r"বহন\s+করতে\s+পারবেন\s+না", "কেনার সামর্থ্য তার নেই"),
+        (r"স্ক্র্যাপ\s+করতে\s+সক্ষম\s+হন", "কোনোমতে দিন চালাতে পেরেছিল"),
+        (r"অপ্রত্যাশিত\s+দাওবাদী\s+যাজক\s+স্ক্যামার", "উসকোখুসকো চেহারার ভণ্ড দাওবাদী সাধু"),
+        (r"উদ্ভাসিত\s+হয়েছিল", "পরিষ্কার হয়ে গেল"),
+        (r"নির্বাচনের\s+বিচারে", "সিলেকশন ট্রায়ালে"),
+        (r"তিনি\s+লু\s+ইয়াংকে\s+উল্লেখ\s+করেননি", "লু ইয়াংয়ের তো কথাই নেই"),
+        (r"অপ্রস্তুত\s+পদ্ম\s+ফুল", "নিষ্কলঙ্ক পদ্মফুল"),
+        (r"এটি\s+বন্ধ\s+করে", "ব্যাপারটা হেসে উড়িয়ে দিয়ে"),
+        (r"ধ্বংস\s+করতে\s+পারেন", "মৃত্যুর মুখে ঠেলে দিতে পারেন"),
+        (r"দর্শন\s+করার", "দার্শনিক চিন্তাভাবনা করার"),
+        (r"লুমিং", "উঁচু হয়ে দাঁড়িয়ে"),
+        (r"চাষের\s+সম্ভাবনা", "কাল্টিভেশনের প্রার্থীরা"),
+        (r"মস্তিষ্কে\s+নিবন্ধিত\s+হয়েছিল", "মাথায় ঢুকল"),
+        (r"সারসরি\s+অভিযোজন", "সংক্ষিপ্ত ধারণা"),
+        (r"ফাঁকে\s+একটি\s+চেনা\s+হাসি", "হাঁ করে তাকিয়ে থাকা লু ইয়াং আর মেং জিংঝোর দিকে তাকিয়ে এক অর্থপূর্ণ হাসি"),
+        (r"কেউ\s+বাকি\s+নেই", "কেউ চলে গেল না"),
+        (r"চেতনার\s+শিকড়", "স্পিরিট রুট"),
+        (r"ঠিকঠাক\s+বো\s+দিয়েছিলেন", "বিনম্রভাবে প্রণাম করল"),
+        (r"নুব\s+সন্ন্যাসী", "নবীন সন্ন্যাসী"),
+        (r"ছোট\s+নবজাতক\s+সন্ন্যাসী\s+পড়াশোনা\s+করেছিলেন", "ছোট নবীন সন্ন্যাসীটার দিকে তাকিয়ে রইল"),
+        (r"পোড়া\s+লোক", "পেশিবহুল লোক"),
+        (r"বিশেষ\s+সংবিধান", "বিশেষ শারীরিক গঠন"),
+        (r"নরম\s+গোঙানি", "মৃদু ফিসফিসানি"),
+        (r"বাহবা\s+দিতে\s+রাজি\s+হয়েছিলাম", "খেয়ালের বশে গাড়িতে উঠেছিলাম"),
+        (r"দুর্বৃত্ত\s+হাড়", "মায়ার বাঁধন"),
+        (r"ম্যান\s+গু\s+অস্পষ্ট\s+হয়ে\s+গেল", "ম্যান গু ফট করে বলে উঠল"),
+        (r"পরেরটা\s+বোকা", "রিভার স্পিরিটই আস্ত একটা বোকা"),
+        (r"বিবর্ণ\s+নীরবতায়", "উদ্বেগজনক নীরবতায়"),
+        (r"অজানা\s+ঘৃণ্যতা", "অজানা ভয়ংকর দৈত্য"),
+        (r"নিবন্ধন\s+করতে\s+পারে", "কিছু বুঝে ওঠার আগেই"),
+        (r"ঊনবিংশ\s+ধাপে", "উনত্রিশতম ধাপে"),
+        (r"ঘামে\s+চিকন\s+হয়ে\s+গিয়েছিল", "ঘামে চকচক করছিল"),
+        (r"বাছাই\s+করার\s+চেষ্টা\s+করুন", "তুলে দেখো তো"),
+        (r"আটকাতে\s+শুরু\s+করেছেন", "ব্যাপারটা বুঝতে শুরু করল"),
+        (r"অনেক\s+আগেই", "কিছুক্ষণের মধ্যেই"),
+        (r"কুঁচকেছে", "খুবলে খেয়েছে"),
+        # Sadhu Bhasha -> Kolkata Chalit Bhasha verbal & pronoun cleanup
+        (r"করিয়াছিল", "করেছিল"), (r"করিয়াছে", "করেছে"), (r"করিয়া", "করে"),
+        (r"হইয়াছিল", "হয়েছিল"), (r"হইয়াছে", "হয়েছে"), (r"হইয়া", "হয়ে"),
+        (r"গিয়াছিল", "গিয়েছিল"), (r"গিয়াছে", "গেছে"), (r"গিয়া", "গিয়ে"),
+        (r"দিয়াছিল", "দিয়েছিল"), (r"দিয়াছে", "দিয়েছে"), (r"দিয়া", "দিয়ে"),
+        (r"লইয়াছিল", "নিয়েছিল"), (r"লইয়াছে", "নিয়েছে"), (r"লইয়া", "নিয়ে"),
+        (r"বলিয়াছিল", "বলেছিল"), (r"বলিয়া", "বলে"),
+        (r"দেখিয়াছিল", "দেখেছিল"), (r"দেখিয়া", "দেখে"),
+        (r"শুনিয়াছিল", "শুনেছিল"), (r"শুনিয়া", "শুনে"),
+        (r"থাকিয়া", "থেকে"), (r"পারিয়া", "পেরে"),
+        (r"তাহার", "তার"), (r"তাহাদের", "তাদের"), (r"তাহাকে", "তাকে"), (r"তাহারা", "তারা"), (r"তাহাতে", "তাতে"),
+        (r"যাহার", "যার"), (r"যাহাদের", "যাদের"), (r"যাহাকে", "যাকে"), (r"যাহারা", "যারা"), (r"যাহা", "যা"),
+        (r"ইহার", "এর"), (r"ইহাদের", "এদের"), (r"ইহা", "এটা"),
+        (r"উহার", "ওর"), (r"উহাদের", "ওদের"), (r"উহারা", "ওরা"), (r"উহা", "ওটা"),
+        (r"পৃষ্ঠে", "ওপরে"), (r"তলদেশে", "নিচে"), (r"ভ্রু\s+বুনতে", "ভুরু কুঁচকাতে"),
+        (r"ভ্রু\s+কুঁচকেছেন|ভ্রু\s+কুঁচকেছে", "ভুরু কুঁচকালো"),
+    ]
+    for b_pat, b_rep in bn_calque_fixes:
+        out = re.sub(b_pat, b_rep, out)
+
+    if genre_hint != "historical_pastoral":
+        out = re.sub(rf"(?<!{_BN_WORD_CHAR})চাষাবাদের(?!{_BN_WORD_CHAR})", "কাল্টিভেশনের", out)
+        out = re.sub(rf"(?<!{_BN_WORD_CHAR})চাষাবাদ(?!{_BN_WORD_CHAR})", "কাল্টিভেশন", out)
+        out = re.sub(rf"(?<!{_BN_WORD_CHAR})চাষীদের(?!{_BN_WORD_CHAR})", "কাল্টিভেটরদের", out)
+        out = re.sub(rf"(?<!{_BN_WORD_CHAR})চাষীরা(?!{_BN_WORD_CHAR})", "কাল্টিভেটররা", out)
+        out = re.sub(rf"(?<!{_BN_WORD_CHAR})চাষীর(?!{_BN_WORD_CHAR})", "কাল্টিভেটরের", out)
+        out = re.sub(rf"(?<!{_BN_WORD_CHAR})চাষী(?!{_BN_WORD_CHAR})", "কাল্টিভেটর", out)
+        out = re.sub(rf"(?<!{_BN_WORD_CHAR})চাষ(?!{_BN_WORD_CHAR})", "কাল্টিভেট", out)
+        out = re.sub(rf"(?<!{_BN_WORD_CHAR})চাষের\s+(যাত্রা|জগতে|প্রতিভা|স্তর|পর্যায়|কৌশল|পদ্ধতি)", r"কাল্টিভেশনের \1", out)
+    out = re.sub(r"উইচ\s+টাকাপয়সা", "জাদুকরী ধন", out)
+    out = re.sub(r"উইচ\s+আর্টিফ্যাক্ট", "জাদুকরী আর্টিফ্যাক্ট", out)
+    out = re.sub(r"(?<=[\u0980-\u09FF\"'\)\]])\.(?=\s|$|[\"'\)\]])", "।", out)
+    out = re.sub(r"\s+([।,!?;:])", r"\1", out)
+    out = re.sub(r"।\s*।+", "।", out)
+    return out
+
+
 def translate_text_google(
     text: str,
     target_lang: str = "hi",
@@ -602,7 +826,7 @@ def translate_text_google(
         return text
 
     genre_suffix = f"_{genre_hint}" if genre_hint else ""
-    cache_key = make_cache_key(f"gtrans_direct_{source_lang}_{lang_code}{genre_suffix}_bolchal_v3", text)
+    cache_key = make_cache_key(f"gtrans_direct_{source_lang}_{lang_code}{genre_suffix}_bolchal_v5", text)
     cached = cache_get(cache_key)
     if isinstance(cached, str) and cached.strip():
         return cached
@@ -630,7 +854,7 @@ def translate_text_google(
             translated_parts.append(chunk)
             continue
 
-        chunk_key = make_cache_key(f"gtrans_direct_chunk_{source_lang}_{lang_code}{genre_suffix}_bolchal_v3", chunk)
+        chunk_key = make_cache_key(f"gtrans_direct_chunk_{source_lang}_{lang_code}{genre_suffix}_bolchal_v5", chunk)
         cached_chunk = cache_get(chunk_key)
         if isinstance(cached_chunk, str) and cached_chunk.strip():
             translated_parts.append(cached_chunk)
@@ -640,6 +864,8 @@ def translate_text_google(
             translated_chunk = _call_google_translate_direct(chunk, target_lang=lang_code, source_lang=source_lang)
             if lang_code == "hi":
                 translated_chunk = apply_local_hindi_style(translated_chunk, genre_hint=genre_hint)
+            elif lang_code == "bn":
+                translated_chunk = apply_local_bengali_style(translated_chunk, genre_hint=genre_hint)
             cache_set(chunk_key, translated_chunk, expire_seconds=86400 * 30)
             translated_parts.append(translated_chunk)
         except Exception as exc:
@@ -837,6 +1063,10 @@ def clean_and_normalize_text(text: str) -> str:
 
     # Normalize runs of question marks ("???") to "Unknown"
     text = RE_QUESTION_MARK_RUNS.sub("Unknown", text)
+
+    # Strip translator footnote blocks ending with ☜ and inline numeric citations [1], [2]
+    text = re.sub(r'(?:^|\n)\s*\d+\.\s+[^\n]*?☜\s*', '', text)
+    text = clean_page_citations(text)
 
     text = re.sub(r'~+', '', text)
     text = re.sub(r'\*{2,}', '', text)
@@ -1121,10 +1351,6 @@ def scrape_chapter_content(session, url: str, ch_num: int, default_topic: str = 
 
     soup = BeautifulSoup(resp_text if resp_text else resp.text, "html.parser")
 
-    h1 = soup.find("h1") or soup.find("h2", class_=re.compile(r"(title|chapter-title)", re.I))
-    raw_title = h1.get_text(strip=True) if h1 else f"Chapter {ch_num}"
-    clean_title = clean_chapter_title_for_seo(raw_title, ch_num, default_topic)
-
     container = None
     for tag, attrs in CONTAINER_SELECTORS:
         found = soup.find(tag, attrs)
@@ -1134,6 +1360,16 @@ def scrape_chapter_content(session, url: str, ch_num: int, default_topic: str = 
     if not container:
         container = soup.find("body")
 
+    h1 = soup.find("h1") or soup.find("h2", class_=re.compile(r"(title|chapter-title)", re.I))
+    raw_title = h1.get_text(strip=True) if h1 else f"Chapter {ch_num}"
+    if container:
+        first_p = container.find("p")
+        if first_p:
+            fp_txt = clean_and_normalize_text(first_p.get_text(" ", strip=True))
+            if fp_txt and len(fp_txt) <= 120 and not fp_txt.endswith((".", "!", "?", '"', "\u201d")):
+                raw_title = f"Chapter {ch_num}: {fp_txt}"
+    clean_title = clean_chapter_title_for_seo(raw_title, ch_num, default_topic)
+
     paragraphs = []
     p_tags = container.find_all("p") if container else []
     p_tags = sort_paragraphs_by_order_index(p_tags)
@@ -1141,7 +1377,9 @@ def scrape_chapter_content(session, url: str, ch_num: int, default_topic: str = 
     if len(p_tags) >= 3:
         indexed_paragraphs = []
         for p in p_tags:
-            ptxt = clean_and_normalize_text(p.get_text(strip=True))
+            raw_p_str = p.get_text(" ", strip=True)
+            raw_p_str = re.sub(r'([.!?])([A-Z"\u201c])', r'\1 \2', raw_p_str)
+            ptxt = clean_and_normalize_text(raw_p_str)
             if ptxt and RE_ALPHANUM.search(ptxt):
                 if re.search(r"^(?:freewebnovel|novelbin|mtl-novel|read novel)\b", ptxt, re.I):
                     continue

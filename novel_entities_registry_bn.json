@@ -1,0 +1,166 @@
+{
+  "who-let-him-cultivate-wx": {
+    "characters": {
+      "narrator": {
+        "display_name": "Narrator",
+        "gender": "Neutral",
+        "voice": "bn-IN-BashkarNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "narrator",
+          "exposition",
+          "description"
+        ]
+      },
+      "mc": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "en-IN-PrabhatNeural",
+        "pitch": "+0Hz",
+        "rate": "+6%",
+        "aliases": [
+          "host",
+          "mc",
+          "boss"
+        ]
+      },
+      "system": {
+        "display_name": "System",
+        "gender": "Female",
+        "line_type": "System",
+        "voice": "bn-IN-TanishaaNeural",
+        "pitch": "-2Hz",
+        "rate": "+0%",
+        "aliases": [
+          "system",
+          "prompt",
+          "ding"
+        ]
+      },
+      "mob": {
+        "display_name": "Crowd",
+        "gender": "Male",
+        "line_type": "Dialogue",
+        "voice": "bn-IN-BashkarNeural",
+        "pitch": "+2Hz",
+        "rate": "+8%",
+        "aliases": [
+          "crowd",
+          "people",
+          "mob"
+        ]
+      },
+      "lu yang": {
+        "display_name": "Lu Yang",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "bn-BD-PradeepNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "lu yang"
+        ]
+      },
+      "protagonist": {
+        "display_name": "Protagonist",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "bn-BD-PradeepNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "protagonist"
+        ]
+      },
+      "unknown man": {
+        "display_name": "Unknown Man",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "bn-BD-PradeepNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "unknown man"
+        ]
+      },
+      "meng jingzhou": {
+        "display_name": "Meng Jingzhou",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "bn-BD-PradeepNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "meng jingzhou"
+        ]
+      },
+      "yun zhi": {
+        "display_name": "Yun Zhi",
+        "gender": "Female",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "en-IN-NeerjaExpressiveNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "yun zhi"
+        ]
+      },
+      "dai bufan": {
+        "display_name": "Dai Bufan",
+        "gender": "Male",
+        "age_category": "teen",
+        "role": "supporting_character",
+        "voice": "bn-IN-BashkarNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "dai bufan"
+        ]
+      },
+      "immortal sects": {
+        "display_name": "Immortal Sects",
+        "gender": "Male",
+        "age_category": "teen",
+        "role": "supporting_character",
+        "voice": "bn-BD-PradeepNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "immortal sects"
+        ]
+      },
+      "man gu": {
+        "display_name": "Man Gu",
+        "gender": "Male",
+        "age_category": "young",
+        "role": "supporting_character",
+        "voice": "bn-BD-PradeepNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "man gu"
+        ]
+      },
+      "river spirit": {
+        "display_name": "River Spirit",
+        "gender": "Male",
+        "age_category": "teen",
+        "role": "supporting_character",
+        "voice": "bn-IN-BashkarNeural",
+        "pitch": "+0Hz",
+        "rate": "-4%",
+        "aliases": [
+          "river spirit"
+        ]
+      }
+    },
+    "vocatives": {}
+  }
+}
